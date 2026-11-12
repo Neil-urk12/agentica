@@ -59,6 +59,10 @@ installers and publishes the release. Keep validation evidence in the
   field, agent capabilities gain `declaredState` (`{enabled}` or `null`), and
   new RPCs `agents.state.get` and `agents.state.set`.
 
+### Fix file size rounding at the MB boundary (2026-11-12)
+
+- Display `1.0 MB` when a file size would round up to `1024 KB`.
+
 ## 0.3.0 — 2026-11-12
 
 ### Canvas edit proposals (2026-11-12)
