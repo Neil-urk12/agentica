@@ -15,6 +15,8 @@ import {
 import {
   checkProvider,
   imageInputSupport,
+  listProviderModels,
+  parseModelList,
   runCanvasAgent,
   setOpenRouterApiKey,
   setOpenRouterModel,
@@ -743,5 +745,226 @@ test("OpenRouter image support comes from catalog input modalities, router IDs i
   await assert.rejects(
     imageInputSupport("vision/no-tools", controller.signal),
     TypeError,
+  );
+});
+
+test("model lists accept the OpenAI shape and common variants", () => {
+  assert.deepEqual(
+    parseModelList({
+      object: "list",
+      data: [{ id: "b-model" }, { id: " a-model " }, { id: "b-model" }],
+    }),
+    ["a-model", "b-model"],
+  );
+  assert.deepEqual(parseModelList(["llama3", { id: "qwen" }]), [
+    "llama3",
+    "qwen",
+  ]);
+  assert.deepEqual(parseModelList({ models: [{ name: "gemma:2b" }] }), [
+    "gemma:2b",
+  ]);
+  // Numbers in IDs sort the way people read them.
+  assert.deepEqual(parseModelList({ data: [{ id: "m10" }, { id: "m2" }] }), [
+    "m2",
+    "m10",
+  ]);
+  for (const body of [null, "text", 42, {}, { data: "x" }, { data: [null, 7] }])
+    assert.deepEqual(parseModelList(body), [], JSON.stringify(body));
+  assert.deepEqual(
+    parseModelList({
+      data: [{ id: "" }, { id: "two\nlines" }, { id: "x".repeat(301) }, {}],
+    }),
+    [],
+  );
+});
+
+test("loading models asks the server's /models with the custom key", async (t) => {
+  const signal = new AbortController().signal;
+  const calls = [];
+  let reply = () => Response.json({ data: [{ id: "b" }, { id: "a" }] });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url: String(url), options });
+    return reply();
+  });
+  const config = {
+    ...custom(),
+    baseUrl: "https://api.example.com/v1/chat/completions/",
+  };
+  assert.deepEqual(await listProviderModels(config, signal), {
+    result: "ok",
+    models: ["a", "b"],
+  });
+  assert.equal(calls[0].url, "https://api.example.com/v1/models");
+  assert.equal(calls[0].options.method, "GET");
+  assert.equal(calls[0].options.redirect, "error");
+  assert.equal(calls[0].options.body, undefined);
+  assert.deepEqual(calls[0].options.headers, {
+    Authorization: "Bearer custom-key",
+  });
+  // Servers without authentication get no Authorization header.
+  await listProviderModels({ ...config, apiKey: "  " }, signal);
+  assert.deepEqual(calls[1].options.headers, {});
+
+  for (const status of [401, 403]) {
+    reply = () => new Response("{}", { status });
+    assert.deepEqual(await listProviderModels(config, signal), {
+      result: "key",
+    });
+  }
+  for (const status of [404, 405]) {
+    reply = () => new Response("Not Found", { status });
+    const result = await listProviderModels(config, signal);
+    assert.equal(result.result, "other");
+    assert.match(result.detail, /doesn't list its models.*Type the model ID/);
+  }
+  reply = () =>
+    new Response(JSON.stringify({ error: { message: "bad custom-key" } }), {
+      status: 500,
+    });
+  const failed = await listProviderModels(config, signal);
+  assert.equal(failed.result, "other");
+  assert.match(failed.detail, /error 500: bad \[redacted\]/);
+  assert.ok(!failed.detail.includes("custom-key"));
+
+  for (const body of ['{"data":[]}', "<html>ok</html>", "{"]) {
+    reply = () => new Response(body);
+    const result = await listProviderModels(config, signal);
+    assert.equal(result.result, "other", body);
+    assert.match(result.detail, /listed no models/);
+  }
+  reply = () => {
+    throw new TypeError("fetch failed");
+  };
+  assert.deepEqual(await listProviderModels(config, signal), {
+    result: "unreachable",
+  });
+});
+
+test("loading models checks the address before sending anything", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("No request should be sent.");
+  });
+  for (const baseUrl of [
+    "",
+    "not a url",
+    "http://api.example.com/v1",
+    "https://user:pass@api.example.com/v1",
+    "https://api.example.com/v1?key=x",
+  ]) {
+    const result = await listProviderModels(
+      { ...custom(), baseUrl },
+      new AbortController().signal,
+    );
+    assert.equal(result.result, "other", baseUrl);
+    assert.match(result.detail, /base URL/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  // Local servers over plain HTTP are allowed, as for chat requests.
+  fetch.mock.mockImplementation(async (url) => {
+    assert.equal(String(url), "http://localhost:1234/v1/models");
+    return Response.json({ data: [{ id: "local" }] });
+  });
+  assert.deepEqual(
+    await listProviderModels(
+      { ...custom(), baseUrl: "http://localhost:1234/v1/" },
+      new AbortController().signal,
+    ),
+    { result: "ok", models: ["local"] },
+  );
+});
+
+test("loading models stops when cancelled or after 30 seconds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(
+    globalThis,
+    "fetch",
+    (_url, { signal }) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      ),
+  );
+  const controller = new AbortController();
+  const cancelled = listProviderModels(custom(), controller.signal);
+  const reason = new DOMException("Settings changed", "AbortError");
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort(reason);
+  await assert.rejects(cancelled, reason);
+
+  const slow = listProviderModels(custom(), new AbortController().signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  const result = await slow;
+  assert.equal(result.result, "other");
+  assert.match(result.detail, /No answer within 30 seconds/);
+});
+
+test("desktop model lists use native HTTP like canvas requests", async (t) => {
+  const descriptors = new Map(
+    ["window", "isTauri"].map((key) => [
+      key,
+      Object.getOwnPropertyDescriptor(globalThis, key),
+    ]),
+  );
+  t.after(() => {
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  t.mock.method(globalThis, "fetch", () => {
+    throw new Error("The webview fetch must not be used.");
+  });
+  Object.defineProperty(globalThis, "isTauri", {
+    configurable: true,
+    value: true,
+  });
+  let bodyRead = false;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      __TAURI_INTERNALS__: {
+        invoke: async (command, args) => {
+          if (command === "plugin:http|fetch") {
+            const config = args.clientConfig;
+            assert.equal(config.url, "https://hyper.charm.land/v1/models");
+            assert.equal(config.method, "GET");
+            assert.equal(config.maxRedirections, 0);
+            assert.equal(config.connectTimeout, 30_000);
+            assert.equal(
+              new Headers(config.headers).get("authorization"),
+              "Bearer custom-key",
+            );
+            return 11;
+          }
+          assert.equal(args.rid, 11);
+          if (command === "plugin:http|fetch_send")
+            return {
+              status: 200,
+              statusText: "OK",
+              url: "https://hyper.charm.land/v1/models",
+              headers: [],
+              rid: 11,
+            };
+          if (command === "plugin:http|fetch_read_body") {
+            if (bodyRead) return [1];
+            bodyRead = true;
+            return [
+              ...new TextEncoder().encode(
+                JSON.stringify({ data: [{ id: "native-model" }] }),
+              ),
+              0,
+            ];
+          }
+          assert.fail(`Unexpected IPC command: ${command}`);
+        },
+      },
+    },
+  });
+  assert.deepEqual(
+    await listProviderModels(
+      { ...custom(), baseUrl: "https://hyper.charm.land/v1" },
+      new AbortController().signal,
+    ),
+    { result: "ok", models: ["native-model"] },
   );
 });

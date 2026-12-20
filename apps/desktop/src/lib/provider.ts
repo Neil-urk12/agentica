@@ -211,10 +211,14 @@ export function getProviderConfig(): ProviderConfig {
       };
 }
 
-export function validateProvider(config: ProviderConfig): ProviderConfig {
+/**
+ * The base URL requests are sent to: HTTPS, or HTTP on localhost, with no
+ * credentials, query, fragment, trailing slash, or pasted /chat/completions.
+ */
+export function normalizeBaseUrl(baseUrl: string): string {
   let url: URL;
   try {
-    url = new URL(config.baseUrl.trim());
+    url = new URL(baseUrl.trim());
   } catch {
     throw new Error(
       "Enter a valid provider base URL in Settings, including /v1 if required.",
@@ -231,6 +235,13 @@ export function validateProvider(config: ProviderConfig): ProviderConfig {
     throw new Error(
       "Provider base URL in Settings must use HTTPS (or HTTP on localhost), without credentials, query, or fragment.",
     );
+  return `${url.origin}${url.pathname}`
+    .replace(/\/+$/, "")
+    .replace(/\/chat\/completions$/, "");
+}
+
+export function validateProvider(config: ProviderConfig): ProviderConfig {
+  const baseUrl = normalizeBaseUrl(config.baseUrl);
   if (!config.model.trim())
     throw new Error("Enter a provider model ID in Settings.");
   if (config.kind === "openrouter" && !config.apiKey.trim())
@@ -239,9 +250,7 @@ export function validateProvider(config: ProviderConfig): ProviderConfig {
     );
   return {
     ...config,
-    baseUrl: `${url.origin}${url.pathname}`
-      .replace(/\/+$/, "")
-      .replace(/\/chat\/completions$/, ""),
+    baseUrl,
     apiKey: config.apiKey.trim(),
     model: config.model.trim(),
   };

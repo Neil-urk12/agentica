@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The local main window may exchange validated runtime and native session requests, choose a project folder, save a Markdown export to a file chosen in a native dialog, back up a workspace to and restore one from a file chosen in a native dialog, send provider Chat Completions requests over HTTPS or localhost HTTP, and protect unsaved edits when closing.",
+  "description": "The local main window may exchange validated runtime and native session requests, choose a project folder, save a Markdown export to a file chosen in a native dialog, back up a workspace to and restore one from a file chosen in a native dialog, send provider Chat Completions and model list requests over HTTPS or localhost HTTP, and protect unsaved edits when closing.",
   "windows": ["main"],
   "permissions": [
     "allow-runtime-request",
@@ -18,7 +18,10 @@
       "allow": [
         { "url": "https://*:*/*chat/completions" },
         { "url": "http://localhost:*/*chat/completions" },
-        { "url": "http://127.0.0.1:*/*chat/completions" }
+        { "url": "http://127.0.0.1:*/*chat/completions" },
+        { "url": "https://*:*/*models" },
+        { "url": "http://localhost:*/*models" },
+        { "url": "http://127.0.0.1:*/*models" }
       ]
     },
     "core:event:allow-listen",
