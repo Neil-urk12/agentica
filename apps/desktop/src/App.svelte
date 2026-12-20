@@ -54,7 +54,15 @@
   import { clock } from "./lib/clock.svelte";
   import { Editor, type DrawingSegment } from "./lib/editor";
   import CanvasExport from "./lib/components/CanvasExport.svelte";
-  import { applyTheme, readTheme, type Theme } from "./lib/theme";
+  import {
+    applyTheme,
+    readThemeChoice,
+    resolveTheme,
+    saveThemeChoice,
+    systemPrefersDark,
+    watchSystemTheme,
+    type ThemeChoice,
+  } from "./lib/theme";
   import { readLayout, saveLayout, type Layout } from "./lib/layout";
   import Composer from "./lib/components/Composer.svelte";
   import Reader from "./lib/components/Reader.svelte";
@@ -340,7 +348,10 @@
   );
   // true opens settings without a section (narrow windows show the category list).
   let settingsOpen = $state<boolean | SettingsSection>(false);
-  let theme = $state<Theme>(readTheme());
+  let themeChoice = $state<ThemeChoice>(readThemeChoice());
+  // Tracked so a System choice follows the OS while the app is open.
+  let systemDark = $state(systemPrefersDark());
+  const theme = $derived(resolveTheme(themeChoice, systemDark));
   // Chrome only: switching never touches panels, the canvas, or sessions.
   let layout = $state<Layout>(readLayout());
   let recoveryCopy = $state("");
@@ -2297,6 +2308,8 @@
     applyTheme(theme);
   });
 
+  $effect(() => watchSystemTheme((next) => (systemDark = next)));
+
   $effect(() => {
     void selectedId;
     fitNotice = "";
@@ -4194,13 +4207,16 @@
 
   {#if settingsOpen}
     <Settings
-      {theme}
+      {themeChoice}
       {connectionKey}
       {connected}
       workspaceId={editorState.workspace?.workspace.id}
       {sessions}
       section={settingsOpen === true ? undefined : settingsOpen}
-      onChange={(next) => (theme = next)}
+      onThemeChange={(next) => {
+        themeChoice = next;
+        return saveThemeChoice(next);
+      }}
       {layout}
       onLayoutChange={(next) => {
         layout = next;

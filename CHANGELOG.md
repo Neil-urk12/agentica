@@ -12,6 +12,16 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Theme picker with System mode (2026-12-20)
+
+- Changed: Settings → Appearance replaces the Dark mode switch with a
+  **Theme** picker: **System**, **Light**, or **Dark**. System follows the
+  operating system's light or dark setting and switches with it while the app
+  is open. The choice is saved under `agentica.theme`, as before.
+- Upgrade: a Light or Dark saved by the old switch is kept, so nothing changes
+  on screen for existing installs. A new install, or one with nothing saved,
+  starts on System.
+
 ### Agent-reported state for Claude Code (2026-11-19)
 
 - Added: an opt-in **Show agent state** switch for Claude Code in Settings →
