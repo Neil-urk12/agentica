@@ -5,7 +5,11 @@ import {
   type HarnessDeps,
   type TurnResult,
 } from "./canvas-harness.ts";
-import { validateProvider, type ProviderConfig } from "./provider.ts";
+import {
+  normalizeBaseUrl,
+  validateProvider,
+  type ProviderConfig,
+} from "./provider.ts";
 import { isTauri } from "@tauri-apps/api/core";
 
 export const DEFAULT_MODEL = "openrouter/free";
@@ -144,23 +148,32 @@ export async function contextWindow(
     : undefined;
 }
 
+/**
+ * Custom providers go through the desktop app's native HTTP client, so they
+ * need no CORS support; OpenRouter and browser mode use the page's fetch.
+ */
+async function providerTransport(provider: ProviderConfig | undefined) {
+  const nativeHttp = provider?.kind === "custom" && isTauri();
+  return {
+    send: nativeHttp ? (await import("@tauri-apps/plugin-http")).fetch : fetch,
+    options: nativeHttp ? { maxRedirections: 0, connectTimeout: 30_000 } : {},
+  };
+}
+
 async function postChat(
   provider: ProviderConfig | undefined,
   apiKey: string,
   body: string,
   signal: AbortSignal,
 ) {
-  const nativeHttp = provider?.kind === "custom" && isTauri();
-  const send = nativeHttp
-    ? (await import("@tauri-apps/plugin-http")).fetch
-    : fetch;
+  const { send, options } = await providerTransport(provider);
   return send(
     `${provider?.baseUrl ?? "https://openrouter.ai/api/v1"}/chat/completions`,
     {
       method: "POST",
       signal,
       redirect: "error",
-      ...(nativeHttp ? { maxRedirections: 0, connectTimeout: 30_000 } : {}),
+      ...options,
       headers: {
         "Content-Type": "application/json",
         ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
@@ -286,6 +299,137 @@ export async function checkProvider(
       return {
         result: "other",
         detail: `No answer within ${CHECK_TIMEOUT_MS / 1000} seconds. The service may be slow or unreachable; check the server address and model.`,
+      };
+    return { result: "unreachable" };
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+export type ModelList =
+  | { result: "ok"; models: string[] }
+  | { result: "key" }
+  | { result: "unreachable" }
+  | { result: "other"; detail: string };
+
+const MAX_LISTED_MODELS = 5_000;
+
+/** A list entry's model ID: a plain string, or an object's `id` or `name`. */
+function modelId(entry: unknown): unknown {
+  if (typeof entry === "string") return entry;
+  if (!entry || typeof entry !== "object") return undefined;
+  const { id, name } = entry as { id?: unknown; name?: unknown };
+  return typeof id === "string" ? id : name;
+}
+
+/**
+ * Model IDs from a model list body, sorted and without duplicates. Accepts the
+ * OpenAI shape (`{ data: [{ id }] }`) and the common variants some servers
+ * send: a bare array, a `models` array, plain strings, or `name` without `id`.
+ */
+export function parseModelList(body: unknown): string[] {
+  const list = body as { data?: unknown; models?: unknown } | null;
+  const data = list?.data;
+  const models = list?.models;
+  let entries: unknown[] = [];
+  if (Array.isArray(body)) entries = body;
+  else if (Array.isArray(data)) entries = data;
+  else if (Array.isArray(models)) entries = models;
+  const ids = new Set<string>();
+  for (const entry of entries) {
+    const value = modelId(entry);
+    if (typeof value !== "string") continue;
+    const id = value.trim();
+    // A model ID is one short line; anything else is not worth offering.
+    const oneLine = [...id].every((char) => char.charCodeAt(0) >= 0x20);
+    if (id && id.length <= 300 && oneLine) ids.add(id);
+    if (ids.size >= MAX_LISTED_MODELS) break;
+  }
+  return [...ids].sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }),
+  );
+}
+
+/**
+ * Asks an OpenAI-compatible server which models it offers, with
+ * `GET {base}/models` and the same address rules, transport, and key as canvas
+ * requests. Typing a model ID stays available when this fails, so every
+ * failure is a result rather than an error.
+ */
+export async function listProviderModels(
+  config: Pick<ProviderConfig, "kind" | "baseUrl" | "apiKey">,
+  signal: AbortSignal,
+): Promise<ModelList> {
+  let baseUrl: string;
+  try {
+    baseUrl = normalizeBaseUrl(config.baseUrl);
+  } catch (error) {
+    return {
+      result: "other",
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+  const provider = { ...config, baseUrl } as ProviderConfig;
+  const apiKey = config.apiKey.trim();
+  const timer = new AbortController();
+  const stop = () => timer.abort(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  const timeout = setTimeout(() => timer.abort(), CHECK_TIMEOUT_MS);
+  try {
+    signal.throwIfAborted();
+    const { send, options } = await providerTransport(provider);
+    const response = await send(`${baseUrl}/models`, {
+      method: "GET",
+      signal: timer.signal,
+      redirect: "error",
+      ...options,
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    });
+    signal.throwIfAborted();
+    timer.signal.throwIfAborted();
+    if (response.status === 401 || response.status === 403)
+      return { result: "key" };
+    if (!response.ok) {
+      const reason = redact(
+        errorDetail(
+          await response.text().catch((error) => {
+            if (timer.signal.aborted) throw error;
+            return "";
+          }),
+        ),
+        apiKey,
+      );
+      signal.throwIfAborted();
+      timer.signal.throwIfAborted();
+      return {
+        result: "other",
+        detail:
+          response.status === 404 || response.status === 405
+            ? "This server doesn't list its models. Type the model ID instead."
+            : `The server returned error ${response.status}${reason ? `: ${reason}` : ""}. Type the model ID instead.`,
+      };
+    }
+    let models: string[] = [];
+    try {
+      models = parseModelList(await response.json());
+    } catch (error) {
+      if (timer.signal.aborted) throw error;
+    }
+    signal.throwIfAborted();
+    timer.signal.throwIfAborted();
+    if (models.length) return { result: "ok", models };
+    return {
+      result: "other",
+      detail:
+        "The server answered but listed no models. Type the model ID instead.",
+    };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    if (timer.signal.aborted)
+      return {
+        result: "other",
+        detail: `No answer within ${CHECK_TIMEOUT_MS / 1000} seconds. Check the server address, or type the model ID instead.`,
       };
     return { result: "unreachable" };
   } finally {

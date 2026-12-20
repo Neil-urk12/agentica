@@ -12,6 +12,19 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Model list from your AI server (2026-12-20)
+
+- Added: Settings → Advanced → **Exact model ID** has a **Load models** button
+  for named providers and your own OpenAI-compatible server. It asks the
+  server's `GET {base URL}/models` with the saved key and lists the model IDs
+  to pick from, so you no longer have to type one by hand (#24).
+- Typing a model ID still works, and saved model IDs are unchanged. A rejected
+  key, an unreachable server, an endpoint without a model list, or no answer
+  within 30 seconds is shown under the field. Changing the address or key
+  clears the loaded list.
+- The desktop app's HTTP permission now also allows `*/models` URLs (HTTPS, or
+  HTTP on localhost), alongside `*/chat/completions`.
+
 ### Theme picker with System mode (2026-12-20)
 
 - Changed: Settings → Appearance replaces the Dark mode switch with a

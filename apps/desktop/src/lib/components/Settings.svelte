@@ -25,10 +25,12 @@
   import {
     DEFAULT_MODEL,
     checkProvider,
+    listProviderModels,
     getOpenRouterApiKey,
     setOpenRouterApiKey,
     getOpenRouterModel,
     setOpenRouterModel,
+    type ModelList,
     type ProviderCheck,
   } from "../openrouter";
 
@@ -75,7 +77,11 @@
   let listOpen = $state(!section);
 
   let checkAbort: AbortController | undefined;
-  onMount(() => () => checkAbort?.abort());
+  let modelsAbort: AbortController | undefined;
+  onMount(() => () => {
+    checkAbort?.abort();
+    modelsAbort?.abort();
+  });
 
   let themeNote = $state("");
   function chooseTheme(next: ThemeChoice) {
@@ -122,6 +128,47 @@
   let saveTimeout: ReturnType<typeof setTimeout> | undefined;
   let check = $state<ProviderCheck | "checking" | null>(null);
   let modelInput = $state<HTMLInputElement>();
+  /** The server's model list, loaded on request for this address and key. */
+  let modelList = $state<ModelList | "loading" | null>(null);
+  const listedModels = $derived(
+    modelList !== null && modelList !== "loading" && modelList.result === "ok"
+      ? modelList.models
+      : [],
+  );
+  const loadLabel = $derived(
+    listedModels.length ? "Reload models" : "Load models",
+  );
+  const pickedModel = $derived(
+    listedModels.includes(model.trim()) ? model.trim() : "",
+  );
+  const modelListStatus = $derived.by((): { ok: boolean; text: string } => {
+    if (modelList === null) return { ok: true, text: "" };
+    if (modelList === "loading")
+      return { ok: true, text: "Loading models from the server…" };
+    if (modelList.result === "ok") {
+      const count = modelList.models.length;
+      const found = count === 1 ? "1 model" : `${count} models`;
+      return {
+        ok: true,
+        text: `Found ${found}. Pick one below, or keep typing an ID.`,
+      };
+    }
+    if (modelList.result === "key") {
+      const text =
+        "The server didn't accept the key. Check it in AI assistant, then load again.";
+      return { ok: false, text };
+    }
+    if (modelList.result === "unreachable") {
+      const what = desktopMode
+        ? "your connection"
+        : "that it allows requests from this app (CORS)";
+      return {
+        ok: false,
+        text: `Couldn't reach the server. Check the server address and ${what}, or type the model ID instead.`,
+      };
+    }
+    return { ok: false, text: modelList.detail };
+  });
 
   const customHost = $derived.by(() => {
     try {
@@ -204,11 +251,34 @@
     }
   }
 
+  async function loadModels() {
+    modelsAbort?.abort();
+    const controller = new AbortController();
+    modelsAbort = controller;
+    modelList = "loading";
+    try {
+      modelList = await listProviderModels(
+        getCustomProvider(),
+        controller.signal,
+      );
+    } catch {
+      if (!controller.signal.aborted) modelList = { result: "unreachable" };
+    }
+  }
+
+  /** A list belongs to one address and key; clear it when either changes. */
+  function clearModelList() {
+    modelsAbort?.abort();
+    modelsAbort = undefined;
+    modelList = null;
+  }
+
   function onKeyInput(value: string) {
     apiKey = value;
     if (providerKind === "custom") {
       savePresetSetting("apiKey", value);
       custom.apiKey = value;
+      clearModelList();
     } else setOpenRouterApiKey(value);
     flashSaved();
   }
@@ -241,6 +311,7 @@
     apiKey = value === "openrouter" ? getOpenRouterApiKey() : custom.apiKey;
     model = value === "openrouter" ? getOpenRouterModel() : custom.model;
     showKey = false;
+    clearModelList();
     flashSaved();
   }
 </script>
@@ -600,6 +671,7 @@
                       ...getCustomProvider(),
                       baseUrl: event.currentTarget.value,
                     };
+                    clearModelList();
                     flashSaved();
                   }}
                   autocomplete="off"
@@ -635,21 +707,60 @@
           <div class="setting__text">
             <h3 id="openrouter-model-label">Exact model ID</h3>
             <div class="setting__body">
-              <input
-                id="openrouter-model"
-                aria-labelledby="openrouter-model-label"
-                bind:this={modelInput}
-                type="text"
-                value={model}
-                placeholder={preset
-                  ? preset.exampleModel
-                  : providerKind === "custom"
-                    ? "Model ID"
-                    : DEFAULT_MODEL}
-                oninput={(event) => onModelChange(event.currentTarget.value)}
-                autocomplete="off"
-                spellcheck="false"
-              />
+              <div class="setting__input-row">
+                <input
+                  id="openrouter-model"
+                  aria-labelledby="openrouter-model-label"
+                  bind:this={modelInput}
+                  type="text"
+                  value={model}
+                  placeholder={preset
+                    ? preset.exampleModel
+                    : providerKind === "custom"
+                      ? "Model ID"
+                      : DEFAULT_MODEL}
+                  oninput={(event) => onModelChange(event.currentTarget.value)}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                {#if providerKind === "custom"}
+                  <button
+                    id="provider-load-models"
+                    class="btn btn--soft"
+                    type="button"
+                    disabled={modelList === "loading" || !custom.baseUrl.trim()}
+                    onclick={() => void loadModels()}
+                  >
+                    <Icon name="refresh" size={16} />{loadLabel}
+                  </button>
+                {/if}
+              </div>
+              {#if providerKind === "custom" && listedModels.length}
+                <select
+                  id="provider-model-list"
+                  aria-label="Models on this server"
+                  value={pickedModel}
+                  onchange={(event) => {
+                    if (event.currentTarget.value)
+                      onModelChange(event.currentTarget.value);
+                  }}
+                >
+                  <option value="" disabled>Choose a model…</option>
+                  {#each listedModels as id (id)}
+                    <option value={id}>{id}</option>
+                  {/each}
+                </select>
+              {/if}
+              {#if providerKind === "custom"}
+                <p
+                  id="provider-models-status"
+                  class="setting__hint"
+                  class:setting__hint--warn={!modelListStatus.ok}
+                  role="status"
+                >
+                  {modelListStatus.text}
+                </p>
+              {/if}
               <p class="setting__hint">
                 {#if preset}A model ID from {preset.name}'s catalog, for example
                   <code>{preset.exampleModel}</code>. {desktopMode
@@ -917,6 +1028,10 @@
     color: var(--muted);
     margin: 0;
     line-height: 1.4;
+  }
+
+  .setting__hint--warn {
+    color: var(--warn);
   }
 
   .setting__hint a {

@@ -135,6 +135,13 @@ OpenAI-compatible provider.
   `localhost`/`127.0.0.1`. Agentica appends `/chat/completions`; pasting the full
   URL also works.
 
+**Load models** (under **Advanced > Exact model ID**, for named providers and
+your own server) asks the server's `/models` endpoint for its model list, using
+the same address and key, and shows the models in a list to pick from. Typing a
+model ID still works, for servers without that endpoint or a model it doesn't
+list. A bad key, an unreachable server, or a server that lists no models is
+reported under the field; changing the address or key clears the list.
+
 **Check** sends one small message and reports a bad key, an unreachable server,
 the provider's own error (for example a retired model, with any key redacted),
 or no answer within 30 seconds.
