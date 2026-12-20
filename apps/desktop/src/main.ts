@@ -1,9 +1,10 @@
 import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";
-import { applyTheme, readTheme } from "./lib/theme";
+import { applyTheme, readThemeChoice, resolveTheme } from "./lib/theme";
 
-applyTheme(readTheme());
+// Applied before mount so the first paint already uses the saved choice.
+applyTheme(resolveTheme(readThemeChoice()));
 
 const target = document.getElementById("app");
 

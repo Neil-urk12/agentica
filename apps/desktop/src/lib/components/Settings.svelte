@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { desktopMode } from "../runtime";
-  import type { Theme } from "../theme";
+  import { THEME_CHOICES, type ThemeChoice } from "../theme";
   import type { Layout } from "../layout";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -39,10 +39,11 @@
     workspaceId?: string;
     /** Agent detection; custom agent changes refresh it. */
     sessions: SessionManager;
-    theme: Theme;
+    themeChoice: ThemeChoice;
     /** Section to open at; without one, narrow windows start at the category list. */
     section?: SettingsSection;
-    onChange: (theme: Theme) => void;
+    /** Applies the theme now; false when it couldn't be saved for next launch. */
+    onThemeChange: (choice: ThemeChoice) => boolean;
     layout: Layout;
     /** Applies the layout now; false when it couldn't be saved for next launch. */
     onLayoutChange: (layout: Layout) => boolean;
@@ -50,9 +51,9 @@
   }
 
   let {
-    theme,
+    themeChoice,
     section,
-    onChange,
+    onThemeChange,
     layout,
     onLayoutChange,
     onClose,
@@ -76,7 +77,13 @@
   let checkAbort: AbortController | undefined;
   onMount(() => () => checkAbort?.abort());
 
-  const dark = $derived(theme === "dark");
+  let themeNote = $state("");
+  function chooseTheme(next: ThemeChoice) {
+    themeNote = onThemeChange(next)
+      ? "Saved. Remembered on this device."
+      : "Applied to this window only. It couldn't be saved for future launches.";
+  }
+
   let layoutNote = $state("");
   const layouts: { id: Layout; label: string; hint: string }[] = [
     {
@@ -469,25 +476,36 @@
         <h2 id="settings-appearance-title" class="settings__title">
           Appearance
         </h2>
-        <section class="setting">
+        <section class="setting setting--stacked">
           <span class="setting__icon"><Icon name="dark_mode" size={20} /></span>
           <div class="setting__text">
-            <h3>Dark mode</h3>
-            <p>Use a dark look across the app. Remembered on this device.</p>
-          </div>
-          <button
-            class="switch"
-            type="button"
-            role="switch"
-            aria-checked={dark}
-            aria-label="Dark mode"
-            onclick={() => onChange(dark ? "light" : "dark")}
-          >
-            <span class="switch__track"
-              ><span class="switch__thumb"></span></span
+            <h3 id="theme-label">Theme</h3>
+            <p>Light, dark, or the same as your computer.</p>
+            <div
+              class="setting__body setting__choices"
+              role="radiogroup"
+              aria-labelledby="theme-label"
             >
-            <span class="switch__label">{dark ? "Dark" : "Light"}</span>
-          </button>
+              {#each THEME_CHOICES as option (option.id)}
+                <label class="setting__choice">
+                  <input
+                    type="radio"
+                    name="theme"
+                    value={option.id}
+                    checked={themeChoice === option.id}
+                    onchange={() => chooseTheme(option.id)}
+                  />
+                  <span>
+                    <strong>{option.label}</strong>
+                    <span class="setting__hint">{option.hint}</span>
+                  </span>
+                </label>
+              {/each}
+            </div>
+            <p id="theme-note" class="setting__hint" role="status">
+              {themeNote}
+            </p>
+          </div>
         </section>
         <section class="setting setting--stacked">
           <span class="setting__icon"><Icon name="dashboard" size={20} /></span>
