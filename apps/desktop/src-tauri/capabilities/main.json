@@ -19,9 +19,12 @@
         { "url": "https://*:*/*chat/completions" },
         { "url": "http://localhost:*/*chat/completions" },
         { "url": "http://127.0.0.1:*/*chat/completions" },
-        { "url": "https://*:*/*models" },
-        { "url": "http://localhost:*/*models" },
-        { "url": "http://127.0.0.1:*/*models" }
+        { "url": "https://*:*/models" },
+        { "url": "https://*:*/*/models" },
+        { "url": "http://localhost:*/models" },
+        { "url": "http://localhost:*/*/models" },
+        { "url": "http://127.0.0.1:*/models" },
+        { "url": "http://127.0.0.1:*/*/models" }
       ]
     },
     "core:event:allow-listen",
