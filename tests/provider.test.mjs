@@ -804,6 +804,19 @@ test("loading models asks the server's /models with the custom key", async (t) =
   // Servers without authentication get no Authorization header.
   await listProviderModels({ ...config, apiKey: "  " }, signal);
   assert.deepEqual(calls[1].options.headers, {});
+  // A pasted model list address asks that same address, not /models/models.
+  for (const baseUrl of [
+    "https://api.example.com/v1/models",
+    "https://api.example.com/v1/models/",
+  ]) {
+    await listProviderModels({ ...config, baseUrl }, signal);
+    assert.equal(calls.at(-1).url, "https://api.example.com/v1/models");
+  }
+  await listProviderModels(
+    { ...config, baseUrl: "https://api.example.com/models" },
+    signal,
+  );
+  assert.equal(calls.at(-1).url, "https://api.example.com/models");
 
   for (const status of [401, 403]) {
     reply = () => new Response("{}", { status });
