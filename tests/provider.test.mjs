@@ -108,6 +108,15 @@ test("provider validation normalizes base paths and rejects unsafe or incomplete
       .baseUrl,
     "https://api.example.com/v1",
   );
+  // A pasted model list address sends chat to the same server, not /models/chat.
+  for (const baseUrl of [
+    "https://api.example.com/v1/models",
+    "https://api.example.com/v1/models/",
+  ])
+    assert.equal(
+      validateProvider({ ...custom(), baseUrl }).baseUrl,
+      "https://api.example.com/v1",
+    );
   for (const baseUrl of [
     "http://localhost:1234/v1",
     "http://127.0.0.1:11434/v1",

@@ -21,7 +21,8 @@ installers and publishes the release. Keep validation evidence in the
 - Typing a model ID still works, and saved model IDs are unchanged. A rejected
   key, an unreachable server, an endpoint without a model list, or no answer
   within 30 seconds is shown under the field. Changing the address or key
-  clears the loaded list.
+  clears the loaded list. A server address pasted with `/models` at the end
+  works for the list and for chat.
 - The desktop app's HTTP permission now also allows `*/models` URLs (HTTPS, or
   HTTP on localhost), alongside `*/chat/completions`.
 

@@ -213,7 +213,8 @@ export function getProviderConfig(): ProviderConfig {
 
 /**
  * The base URL requests are sent to: HTTPS, or HTTP on localhost, with no
- * credentials, query, fragment, trailing slash, or pasted /chat/completions.
+ * credentials, query, fragment, trailing slash, or pasted /chat/completions or
+ * /models, so chat requests and model lists use the same server address.
  */
 export function normalizeBaseUrl(baseUrl: string): string {
   let url: URL;
@@ -237,7 +238,7 @@ export function normalizeBaseUrl(baseUrl: string): string {
     );
   return `${url.origin}${url.pathname}`
     .replace(/\/+$/, "")
-    .replace(/\/chat\/completions$/, "");
+    .replace(/\/(chat\/completions|models)$/, "");
 }
 
 export function validateProvider(config: ProviderConfig): ProviderConfig {

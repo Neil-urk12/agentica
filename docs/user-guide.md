@@ -138,7 +138,7 @@ OpenAI-compatible provider.
 **Load models** (under **Advanced > Exact model ID**, for named providers and
 your own server) asks the server's `/models` endpoint for its model list, using
 the same address and key, and shows the models in a list to pick from. An
-address that already ends in `/models` works too. Typing a model ID still works,
+address that already ends in `/models` works too, for the list and for chat. Typing a model ID still works,
 for servers without that endpoint or a model it doesn't list. A bad key, an unreachable server, or a server that lists no models is
 reported under the field; changing the address or key clears the list.
 

@@ -364,7 +364,7 @@ export async function listProviderModels(
   let baseUrl: string;
   try {
     // A pasted model list address points at the same server.
-    baseUrl = normalizeBaseUrl(config.baseUrl).replace(/\/models$/, "");
+    baseUrl = normalizeBaseUrl(config.baseUrl);
   } catch (error) {
     return {
       result: "other",
