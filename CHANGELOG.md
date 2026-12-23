@@ -23,11 +23,8 @@ installers and publishes the release. Keep validation evidence in the
 - Added: **Cancel** next to the button while a test runs, so a test that hangs
   can be stopped without waiting 30 seconds. The test button stays disabled
   while one runs.
-- Changed: when the desktop app can tell why your own server was unreachable,
-  the message says so: the address wasn't found (DNS), nothing answered at that
-  address (connection refused), or the HTTPS certificate wasn't accepted. In
-  browser mode the message mentions that the server must allow requests from
-  the app (CORS), since browsers don't give a reason.
+- Changed: in browser mode, when your own server can't be reached, the
+  message mentions that the server must allow requests from the app (CORS).
 
 ### Model list from your AI server (2026-12-20)
 

@@ -17,7 +17,6 @@ import {
   imageInputSupport,
   listProviderModels,
   parseModelList,
-  unreachableCause,
   runCanvasAgent,
   setOpenRouterApiKey,
   setOpenRouterModel,
@@ -1065,63 +1064,23 @@ test("connection test timeout reports no status or time", async (t) => {
   assert.equal(result.ms, undefined);
 });
 
-test("connection test names why a server was unreachable when the error says", async (t) => {
+test("connection test does not guess why a server was unreachable", async (t) => {
+  // The desktop HTTP client only reports "error sending request for url (…)",
+  // so the address in it must not be read as a reason, such as "tls" here.
   const failures = [
-    // Node's fetch puts the system error code on the cause.
-    [
-      Object.assign(new TypeError("fetch failed"), {
-        cause: Object.assign(new Error("getaddrinfo ENOTFOUND nope.invalid"), {
-          code: "ENOTFOUND",
-        }),
-      }),
-      "dns",
-    ],
-    [
-      Object.assign(new TypeError("fetch failed"), {
-        cause: { code: "ECONNREFUSED", message: "connect ECONNREFUSED" },
-      }),
-      "refused",
-    ],
-    [
-      Object.assign(new TypeError("fetch failed"), {
-        cause: { code: "DEPTH_ZERO_SELF_SIGNED_CERT" },
-      }),
-      "tls",
-    ],
-    // The desktop HTTP client rejects with a plain string.
-    [
-      "error sending request for url (https://nope.invalid/v1/chat/completions): dns error: failed to lookup address information",
-      "dns",
-    ],
-    ["tcp connect error: Connection refused (os error 111)", "refused"],
-    ["invalid peer certificate: UnknownIssuer", "tls"],
+    new TypeError("Failed to fetch"),
+    "error sending request for url (https://tls-gateway.example.com/v1/chat/completions)",
   ];
   let failure;
   t.mock.method(globalThis, "fetch", async () => {
     throw failure;
   });
-  for (const [error, cause] of failures) {
+  for (const error of failures) {
     failure = error;
     assert.deepEqual(
       await checkProvider(custom(), new AbortController().signal),
-      { result: "unreachable", cause },
+      { result: "unreachable" },
       String(error),
     );
   }
-});
-
-test("unreachable causes are only named when the error is clear", () => {
-  assert.equal(unreachableCause(new TypeError("Failed to fetch")), undefined);
-  assert.equal(unreachableCause(new TypeError("Load failed")), undefined);
-  assert.equal(unreachableCause(undefined), undefined);
-  assert.equal(unreachableCause(42), undefined);
-  assert.equal(unreachableCause("error sending request"), undefined);
-  assert.equal(
-    unreachableCause({ message: "outer", cause: { code: "EAI_AGAIN" } }),
-    "dns",
-  );
-  // Only a few levels of causes are read, so a cycle cannot loop forever.
-  const loop = { message: "loop" };
-  loop.cause = loop;
-  assert.equal(unreachableCause(loop), undefined);
 });

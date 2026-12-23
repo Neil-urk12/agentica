@@ -146,10 +146,8 @@ reported under the field; changing the address or key clears the list.
 one small message and reports a bad key, an unreachable server, the provider's
 own error (for example a retired model, with any key redacted), or no answer
 within 30 seconds. When the provider answers, it also shows the HTTP status and
-how long the answer took in milliseconds. If the desktop app can tell why a
-server was unreachable, it says so: the address wasn't found, nothing answered
-at that port, or the HTTPS certificate wasn't accepted. **Cancel** stops a test
-that hangs. Testing never changes your settings.
+how long the answer took in milliseconds. **Cancel** stops a test that hangs.
+Testing never changes your settings.
 
 Each provider keeps its own settings and key on this machine. The desktop app
 sends requests through its native HTTP client, so providers need no CORS
