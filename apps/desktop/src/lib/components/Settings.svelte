@@ -201,21 +201,6 @@
           ok: false,
           text: "Couldn't reach the AI service. Check your internet connection.",
         };
-      if (check.cause === "dns")
-        return {
-          ok: false,
-          text: "Couldn't find that server address. Check its spelling in Advanced.",
-        };
-      if (check.cause === "refused")
-        return {
-          ok: false,
-          text: "Nothing answered at that address. Check that the server is running and the port in Advanced is right.",
-        };
-      if (check.cause === "tls")
-        return {
-          ok: false,
-          text: "The server's HTTPS certificate wasn't accepted. Check the address in Advanced.",
-        };
       return {
         ok: false,
         text: desktopMode
