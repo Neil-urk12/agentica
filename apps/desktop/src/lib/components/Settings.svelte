@@ -126,7 +126,7 @@
   let showKey = $state(false);
   let savedMessage = $state("");
   let saveTimeout: ReturnType<typeof setTimeout> | undefined;
-  let check = $state<ProviderCheck | "checking" | null>(null);
+  let check = $state<ProviderCheck | "checking" | "cancelled" | null>(null);
   let modelInput = $state<HTMLInputElement>();
   /** The server's model list, loaded on request for this address and key. */
   let modelList = $state<ModelList | "loading" | null>(null);
@@ -178,11 +178,16 @@
     }
   });
 
-  const status = $derived.by((): { ok: boolean; text: string } => {
-    if (check === "checking") return { ok: true, text: "Checking your setup…" };
-    if (check?.result === "ok")
+  /** What the last connection test found, or null when none has run. */
+  const checkStatus = $derived.by((): { ok: boolean; text: string } | null => {
+    if (check === null) return null;
+    if (check === "checking")
+      return { ok: true, text: "Testing the connection…" };
+    if (check === "cancelled")
+      return { ok: false, text: "Test cancelled. Nothing was changed." };
+    if (check.result === "ok")
       return { ok: true, text: "Working: the AI assistant answered." };
-    if (check?.result === "key")
+    if (check.result === "key")
       return {
         ok: false,
         text:
@@ -190,15 +195,64 @@
             ? "Your server didn't accept that key. Check it and paste it again."
             : "That key isn't working. Copy it again from OpenRouter and paste it below.",
       };
-    if (check?.result === "unreachable")
+    if (check.result === "unreachable") {
+      if (providerKind === "openrouter")
+        return {
+          ok: false,
+          text: "Couldn't reach the AI service. Check your internet connection.",
+        };
+      if (check.cause === "dns")
+        return {
+          ok: false,
+          text: "Couldn't find that server address. Check its spelling in Advanced.",
+        };
+      if (check.cause === "refused")
+        return {
+          ok: false,
+          text: "Nothing answered at that address. Check that the server is running and the port in Advanced is right.",
+        };
+      if (check.cause === "tls")
+        return {
+          ok: false,
+          text: "The server's HTTPS certificate wasn't accepted. Check the address in Advanced.",
+        };
       return {
         ok: false,
-        text:
-          providerKind === "custom"
-            ? "Couldn't reach your AI server. Check your connection and the server address in Advanced."
-            : "Couldn't reach the AI service. Check your internet connection.",
+        text: desktopMode
+          ? "Couldn't reach your AI server. Check your connection and the server address in Advanced."
+          : "Couldn't reach your AI server. Check that it's running and allows requests from this app (CORS).",
       };
-    if (check?.result === "other") return { ok: false, text: check.detail };
+    }
+    return { ok: false, text: check.detail };
+  });
+
+  /** The last test's HTTP status and round-trip time: "HTTP 200 · 412 ms". */
+  const checkMeta = $derived.by(() => {
+    if (check === null || check === "checking" || check === "cancelled")
+      return "";
+    const parts: string[] = [];
+    if (check.status !== undefined) parts.push(`HTTP ${check.status}`);
+    if (check.ms !== undefined) parts.push(`${check.ms} ms`);
+    return parts.join(" · ");
+  });
+
+  /** The line under Advanced → Test connection. */
+  const testNote = $derived.by((): { warn: boolean; text: string } => {
+    if (checkStatus) return { warn: !checkStatus.ok, text: checkStatus.text };
+    if (providerKind === "openrouter" && !apiKey.trim())
+      return {
+        warn: true,
+        text: "Add your OpenRouter key in AI assistant first.",
+      };
+    return { warn: false, text: "" };
+  });
+
+  const canCheck = $derived(
+    check !== "checking" && (providerKind !== "openrouter" || !!apiKey.trim()),
+  );
+
+  const status = $derived.by((): { ok: boolean; text: string } => {
+    if (checkStatus) return checkStatus;
     if (preset)
       return custom.apiKey.trim() && custom.model.trim()
         ? { ok: true, text: `Using ${preset.name} with ${custom.model}.` }
@@ -271,6 +325,14 @@
     modelsAbort?.abort();
     modelsAbort = undefined;
     modelList = null;
+  }
+
+  /** Stops a test that hangs; the settings are left as they are. */
+  function cancelCheck() {
+    if (check !== "checking") return;
+    checkAbort?.abort();
+    checkAbort = undefined;
+    check = "cancelled";
   }
 
   function onKeyInput(value: string) {
@@ -388,15 +450,24 @@
           role="status"
         >
           <Icon name={status.ok ? "check_circle" : "error_outline"} size={20} />
-          <span>{status.text}</span>
+          <div class="settings__status-text">
+            <span>{status.text}</span>
+            {#if checkMeta}
+              <span class="settings__status-meta">{checkMeta}</span>
+            {/if}
+          </div>
+          {#if check === "checking"}
+            <button class="btn btn--ghost" type="button" onclick={cancelCheck}>
+              Cancel
+            </button>
+          {/if}
           <button
             class="btn btn--soft"
             type="button"
-            disabled={check === "checking" ||
-              (providerKind === "openrouter" && !apiKey.trim())}
+            disabled={!canCheck}
             onclick={() => void runCheck()}
           >
-            Check
+            Test connection
           </button>
         </div>
 
@@ -805,6 +876,53 @@
           </div>
         </section>
 
+        <section class="setting setting--stacked">
+          <span class="setting__icon"
+            ><Icon name="network_check" size={20} /></span
+          >
+          <div class="setting__text">
+            <h3 id="provider-test-label">Test connection</h3>
+            <p>
+              Sends one short message with these settings and shows how long the
+              answer took.
+            </p>
+            <div class="setting__body">
+              <div class="settings__test-actions">
+                <button
+                  id="provider-test"
+                  class="btn btn--soft"
+                  type="button"
+                  aria-describedby="provider-test-status"
+                  disabled={!canCheck}
+                  onclick={() => void runCheck()}
+                >
+                  <Icon name="network_check" size={16} />Test connection
+                </button>
+                {#if check === "checking"}
+                  <button
+                    class="btn btn--ghost"
+                    type="button"
+                    onclick={cancelCheck}
+                  >
+                    Cancel
+                  </button>
+                {/if}
+              </div>
+              <p
+                id="provider-test-status"
+                class="setting__hint"
+                class:settings__test-status--warn={testNote.warn}
+                role="status"
+              >
+                {testNote.text}
+              </p>
+              {#if checkMeta}
+                <p class="setting__hint settings__status-meta">{checkMeta}</p>
+              {/if}
+            </div>
+          </div>
+        </section>
+
         <CodingAgents {connectionKey} {connected} {sessions} />
       </section>
     </div>
@@ -926,6 +1044,28 @@
 
   .settings__link {
     align-self: flex-start;
+  }
+
+  .settings__status-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .settings__status-meta {
+    display: block;
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .settings__test-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .settings__test-status--warn {
+    color: var(--warn);
   }
 
   .setting__text h3 {

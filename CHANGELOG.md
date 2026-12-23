@@ -12,6 +12,23 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Test connection with status and latency (2026-12-23)
+
+- Added: a **Test connection** button at the end of Settings → Advanced, next
+  to the address and model settings it tests. It sends the same one-line
+  check as AI assistant and shows the result below it.
+- Changed: the **Check** button in Settings → AI assistant is now **Test
+  connection**. When the provider answers, both places show the HTTP status
+  and the round-trip time in milliseconds, for example `HTTP 200 · 412 ms`.
+- Added: **Cancel** next to the button while a test runs, so a test that hangs
+  can be stopped without waiting 30 seconds. The test button stays disabled
+  while one runs.
+- Changed: when the desktop app can tell why your own server was unreachable,
+  the message says so: the address wasn't found (DNS), nothing answered at that
+  address (connection refused), or the HTTPS certificate wasn't accepted. In
+  browser mode the message mentions that the server must allow requests from
+  the app (CORS), since browsers don't give a reason.
+
 ### Model list from your AI server (2026-12-20)
 
 - Added: Settings → Advanced → **Exact model ID** has a **Load models** button

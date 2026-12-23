@@ -17,6 +17,7 @@ import {
   imageInputSupport,
   listProviderModels,
   parseModelList,
+  unreachableCause,
   runCanvasAgent,
   setOpenRouterApiKey,
   setOpenRouterModel,
@@ -422,10 +423,12 @@ test("settings check reports plain results without changing settings", async (t)
     assert.equal(JSON.parse(options.body).model, "custom-model");
     return reply();
   });
-  assert.deepEqual(await checkProvider(custom(), signal), { result: "ok" });
+  assert.equal((await checkProvider(custom(), signal)).result, "ok");
   for (const status of [401, 403]) {
     reply = () => new Response("{}", { status });
-    assert.deepEqual(await checkProvider(custom(), signal), { result: "key" });
+    const refused = await checkProvider(custom(), signal);
+    assert.equal(refused.result, "key");
+    assert.equal(refused.status, status);
   }
   reply = () => new Response("{}", { status: 404 });
   const other = await checkProvider(custom(), signal);
@@ -645,20 +648,16 @@ test("settings check accepts a reply cut off by the probe's token budget", async
     "fetch",
     async () => new Response(JSON.stringify(body)),
   );
-  assert.deepEqual(
-    await checkProvider(custom(), new AbortController().signal),
-    {
-      result: "ok",
-    },
+  assert.equal(
+    (await checkProvider(custom(), new AbortController().signal)).result,
+    "ok",
   );
   body = {
     choices: [{ message: { content: "OK" }, finish_reason: "length" }],
   };
-  assert.deepEqual(
-    await checkProvider(custom(), new AbortController().signal),
-    {
-      result: "ok",
-    },
+  assert.equal(
+    (await checkProvider(custom(), new AbortController().signal)).result,
+    "ok",
   );
 });
 
@@ -989,4 +988,140 @@ test("desktop model lists use native HTTP like canvas requests", async (t) => {
     ),
     { result: "ok", models: ["native-model"] },
   );
+});
+
+test("connection test reports the HTTP status and round-trip time", async (t) => {
+  const signal = new AbortController().signal;
+  let reply = () => response({ content: "OK" });
+  t.mock.method(globalThis, "fetch", async () => reply());
+  let clock = 1_000;
+  // The first reading is taken just before sending, the second on arrival.
+  t.mock.method(performance, "now", () => {
+    const now = clock;
+    clock += 412.4;
+    return now;
+  });
+  assert.deepEqual(await checkProvider(custom(), signal), {
+    result: "ok",
+    status: 200,
+    ms: 412,
+  });
+
+  reply = () =>
+    new Response(JSON.stringify({ error: { message: "No such model" } }), {
+      status: 404,
+    });
+  const missing = await checkProvider(custom(), signal);
+  assert.equal(missing.result, "other");
+  assert.equal(missing.status, 404);
+  assert.equal(missing.ms, 412);
+  assert.match(missing.detail, /error 404: No such model/);
+
+  reply = () => new Response("{}", { status: 401 });
+  assert.deepEqual(await checkProvider(custom(), signal), {
+    result: "key",
+    status: 401,
+    ms: 412,
+  });
+
+  reply = () => new Response("{}");
+  const invalid = await checkProvider(custom(), signal);
+  assert.equal(invalid.result, "other");
+  assert.equal(invalid.status, 200);
+  assert.equal(invalid.ms, 412);
+});
+
+test("connection test reports no status or time when nothing answered", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("fetch failed");
+  });
+  const signal = new AbortController().signal;
+  assert.deepEqual(await checkProvider(custom(), signal), {
+    result: "unreachable",
+  });
+  const invalid = await checkProvider({ ...custom(), baseUrl: "" }, signal);
+  assert.equal(invalid.result, "other");
+  assert.equal(invalid.status, undefined);
+  assert.equal(invalid.ms, undefined);
+});
+
+test("connection test timeout reports no status or time", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(
+    globalThis,
+    "fetch",
+    (_url, { signal }) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      ),
+  );
+  const pending = checkProvider(custom(), new AbortController().signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  const result = await pending;
+  assert.equal(result.result, "other");
+  assert.match(result.detail, /No answer within 30 seconds/);
+  assert.equal(result.status, undefined);
+  assert.equal(result.ms, undefined);
+});
+
+test("connection test names why a server was unreachable when the error says", async (t) => {
+  const failures = [
+    // Node's fetch puts the system error code on the cause.
+    [
+      Object.assign(new TypeError("fetch failed"), {
+        cause: Object.assign(new Error("getaddrinfo ENOTFOUND nope.invalid"), {
+          code: "ENOTFOUND",
+        }),
+      }),
+      "dns",
+    ],
+    [
+      Object.assign(new TypeError("fetch failed"), {
+        cause: { code: "ECONNREFUSED", message: "connect ECONNREFUSED" },
+      }),
+      "refused",
+    ],
+    [
+      Object.assign(new TypeError("fetch failed"), {
+        cause: { code: "DEPTH_ZERO_SELF_SIGNED_CERT" },
+      }),
+      "tls",
+    ],
+    // The desktop HTTP client rejects with a plain string.
+    [
+      "error sending request for url (https://nope.invalid/v1/chat/completions): dns error: failed to lookup address information",
+      "dns",
+    ],
+    ["tcp connect error: Connection refused (os error 111)", "refused"],
+    ["invalid peer certificate: UnknownIssuer", "tls"],
+  ];
+  let failure;
+  t.mock.method(globalThis, "fetch", async () => {
+    throw failure;
+  });
+  for (const [error, cause] of failures) {
+    failure = error;
+    assert.deepEqual(
+      await checkProvider(custom(), new AbortController().signal),
+      { result: "unreachable", cause },
+      String(error),
+    );
+  }
+});
+
+test("unreachable causes are only named when the error is clear", () => {
+  assert.equal(unreachableCause(new TypeError("Failed to fetch")), undefined);
+  assert.equal(unreachableCause(new TypeError("Load failed")), undefined);
+  assert.equal(unreachableCause(undefined), undefined);
+  assert.equal(unreachableCause(42), undefined);
+  assert.equal(unreachableCause("error sending request"), undefined);
+  assert.equal(
+    unreachableCause({ message: "outer", cause: { code: "EAI_AGAIN" } }),
+    "dns",
+  );
+  // Only a few levels of causes are read, so a cycle cannot loop forever.
+  const loop = { message: "loop" };
+  loop.cause = loop;
+  assert.equal(unreachableCause(loop), undefined);
 });

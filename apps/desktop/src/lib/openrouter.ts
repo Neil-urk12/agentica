@@ -186,9 +186,20 @@ async function postChat(
   );
 }
 
-export type ProviderCheck =
-  | { result: "ok" | "key" | "unreachable" }
-  | { result: "other"; detail: string };
+/** Why a server could not be reached, when the error says. */
+export type UnreachableCause = "dns" | "refused" | "tls";
+
+export type ProviderCheck = (
+  | { result: "ok" }
+  | { result: "key" }
+  | { result: "unreachable"; cause?: UnreachableCause }
+  | { result: "other"; detail: string }
+) & {
+  /** The HTTP status of the provider's response, when one arrived. */
+  status?: number;
+  /** Milliseconds from sending the check until the response arrived. */
+  ms?: number;
+};
 
 const CHECK_TIMEOUT_MS = 30_000;
 
@@ -218,6 +229,41 @@ function redact(text: string, key: string): string {
   return key.length >= 8 ? text.replaceAll(key, "[redacted]") : text;
 }
 
+const DNS_ERROR =
+  /ENOTFOUND|EAI_AGAIN|dns error|failed to lookup|name not resolved|could not resolve/i;
+const REFUSED_ERROR = /ECONNREFUSED|connection refused/i;
+const TLS_ERROR = /certificate|_CERT|CERT_|\bSSL|\bTLS|self[-_ ]signed/i;
+
+/**
+ * Reads a failed request's error, and its causes, for a likely reason. Node
+ * reports codes such as ENOTFOUND; the desktop HTTP client reports text such
+ * as "dns error" or "Connection refused". Browsers give no reason at all.
+ */
+export function unreachableCause(error: unknown): UnreachableCause | undefined {
+  const parts: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current; depth++) {
+    if (typeof current === "string") {
+      parts.push(current);
+      break;
+    }
+    if (typeof current !== "object") break;
+    const { message, code, cause } = current as {
+      message?: unknown;
+      code?: unknown;
+      cause?: unknown;
+    };
+    if (typeof message === "string") parts.push(message);
+    if (typeof code === "string") parts.push(code);
+    current = cause;
+  }
+  const text = parts.join(" ");
+  if (DNS_ERROR.test(text)) return "dns";
+  if (REFUSED_ERROR.test(text)) return "refused";
+  if (TLS_ERROR.test(text)) return "tls";
+  return undefined;
+}
+
 /** Sends one tiny request with the given settings, the same way canvas calls do. */
 export async function checkProvider(
   config: ProviderConfig,
@@ -244,6 +290,7 @@ export async function checkProvider(
   const timeout = setTimeout(() => timer.abort(), CHECK_TIMEOUT_MS);
   try {
     signal.throwIfAborted();
+    const started = performance.now();
     const response = await postChat(
       provider,
       provider.apiKey,
@@ -252,8 +299,12 @@ export async function checkProvider(
     );
     signal.throwIfAborted();
     timer.signal.throwIfAborted();
+    const answered = {
+      status: response.status,
+      ms: Math.max(0, Math.round(performance.now() - started)),
+    };
     if (response.status === 401 || response.status === 403)
-      return { result: "key" };
+      return { result: "key", ...answered };
     if (!response.ok) {
       // The provider's own message names retired or unknown models.
       const reason = redact(
@@ -270,6 +321,7 @@ export async function checkProvider(
       return {
         result: "other",
         detail: `The AI service returned error ${response.status}${reason ? `: ${reason}` : ""}. Check the model in Advanced.`,
+        ...answered,
       };
     }
     try {
@@ -279,12 +331,12 @@ export async function checkProvider(
       const choice = Array.isArray(data?.choices) ? data.choices[0] : undefined;
       const content = choice?.message?.content;
       if (!data?.error && typeof content === "string" && content.trim())
-        return { result: "ok" };
+        return { result: "ok", ...answered };
       // Reasoning models can spend the probe's tiny token budget before writing
       // an answer. A truncated completion still proves the endpoint, key, and
       // model work, so the check should not call a working provider broken.
       if (!data?.error && choice?.message && choice.finish_reason === "length")
-        return { result: "ok" };
+        return { result: "ok", ...answered };
     } catch (error) {
       if (timer.signal.aborted) throw error;
     }
@@ -292,6 +344,7 @@ export async function checkProvider(
       result: "other",
       detail:
         "The AI service did not return a valid answer. Check the model in Advanced and your API key.",
+      ...answered,
     };
   } catch (error) {
     if (signal.aborted) throw error;
@@ -300,7 +353,8 @@ export async function checkProvider(
         result: "other",
         detail: `No answer within ${CHECK_TIMEOUT_MS / 1000} seconds. The service may be slow or unreachable; check the server address and model.`,
       };
-    return { result: "unreachable" };
+    const cause = unreachableCause(error);
+    return cause ? { result: "unreachable", cause } : { result: "unreachable" };
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener("abort", stop);
