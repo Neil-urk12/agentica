@@ -27,6 +27,9 @@ installers and publishes the release. Keep validation evidence in the
   the chat says to raise the limit.
 - Changed: when a provider refuses a canvas request, the chat error includes the
   provider's reason, with the key and any image data removed.
+- Changed: when a reply is cut off after the agent has already staged edits in
+  the same turn, those edits are kept as a partial proposal to review instead of
+  being dropped. Nothing from the cut-off reply itself is used.
 
 ### Test connection with status and latency (2026-12-23)
 

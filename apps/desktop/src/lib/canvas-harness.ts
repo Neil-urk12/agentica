@@ -68,13 +68,16 @@ export const BUDGET = Object.freeze({
   ms: 120_000,
 });
 export type Budget = typeof BUDGET;
-const BUDGET_NAMES: Record<keyof Budget, string> = {
+/** What can end a turn early: a harness budget, or the length of one reply. */
+export type TurnLimit = keyof Budget | "reply";
+const LIMIT_NAMES: Record<TurnLimit, string> = {
   rounds: "model request",
   toolCalls: "tool call",
   requestBytes: "request size",
   totalRequestBytes: "request size with images",
   toolArgBytes: "tool argument size",
   ms: "time",
+  reply: "reply length",
 };
 
 /** Read rejections the model caused and can recover from; anything else ends the turn. */
@@ -144,17 +147,17 @@ export type ImageInput = Readonly<{
 export type TurnResult = {
   reply: string;
   operations: CanvasOperation[];
-  /** The budget that ran out before the model finished, if any. */
-  partial?: keyof Budget;
+  /** The limit that ended the turn before the model finished, if any. */
+  partial?: TurnLimit;
   /** Tokens the last model request used, when the provider reports them. */
   tokens?: number;
 };
 
 class Exhausted extends Error {
-  readonly budget: keyof Budget;
-  constructor(budget: keyof Budget, message: string) {
+  readonly limit: TurnLimit;
+  constructor(limit: TurnLimit, message: string) {
     super(message);
-    this.budget = budget;
+    this.limit = limit;
   }
 }
 
@@ -309,8 +312,10 @@ export async function runCanvasTurn(
         (message.content != null && typeof message.content !== "string")
       )
         throw new Error(`${label} returned an invalid response.`);
+      // The cut-off reply is dropped whole, since its edits may be incomplete.
       if (choice?.finish_reason === "length")
-        throw new Error(
+        throw new Exhausted(
+          "reply",
           limited
             ? "The model response reached the max tokens limit. Raise it in Settings › Advanced, or ask for a smaller change; nothing was applied."
             : "The model response was cut short. Ask for a smaller change; nothing was applied.",
@@ -488,13 +493,17 @@ export async function runCanvasTurn(
       : error;
     if (!(exhausted instanceof Exhausted)) throw error;
     if (!operations.length) throw exhausted;
-    const note = `Partial proposal: the agent stopped at its ${BUDGET_NAMES[exhausted.budget]} limit before finishing. Review what it staged.`;
+    const name =
+      exhausted.limit === "reply" && limited
+        ? "max tokens"
+        : LIMIT_NAMES[exhausted.limit];
+    const note = `Partial proposal: the agent stopped at its ${name} limit before finishing. Review what it staged.`;
     const full = lastText ? `${note}\n\n${lastText}` : note;
     const reply =
       full.length <= LIMITS.text && finishFits(full, operations) ? full : note;
     // Staged edits always fit without a reply; keep nothing if the note tips them over.
     if (!finishFits(reply, operations)) throw exhausted;
-    return withTokens({ reply, operations, partial: exhausted.budget });
+    return withTokens({ reply, operations, partial: exhausted.limit });
   } finally {
     clearTimeout(timer);
     deps.signal.removeEventListener("abort", cancel);

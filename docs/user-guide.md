@@ -146,9 +146,11 @@ reported under the field; changing the address or key clears the list.
 request to the selected provider, and each provider keeps its own. Temperature
 goes from 0 to 2: low values suit canvas edits, higher ones brainstorming. Max
 tokens (16 to 1,000,000) caps each reply, including any reasoning the model
-does; a reply that reaches it is discarded and nothing is applied. Leave a field
-empty to use the provider's default. Some models refuse a temperature or allow a
-smaller range; clear the field if requests start failing.
+does. A reply that reaches it is discarded; edits the agent staged earlier in the
+same turn are kept as a partial proposal to review. Leave a field empty to use
+the provider's default. To OpenAI's own address the limit is sent as
+`max_completion_tokens`, which its newer models need. Some models refuse a
+temperature or allow a smaller range; clear the field if requests start failing.
 
 **Test connection** (in **AI assistant**, and at the end of **Advanced**) sends
 one small message and reports a bad key, an unreachable server, the provider's
