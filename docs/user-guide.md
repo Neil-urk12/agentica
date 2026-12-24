@@ -142,6 +142,14 @@ address that already ends in `/models` works too, for the list and for chat. Typ
 for servers without that endpoint or a model it doesn't list. A bad key, an unreachable server, or a server that lists no models is
 reported under the field; changing the address or key clears the list.
 
+**Temperature** and **Max tokens** (under **Advanced**) apply to every canvas
+request to the selected provider, and each provider keeps its own. Temperature
+goes from 0 to 2: low values suit canvas edits, higher ones brainstorming. Max
+tokens (16 to 1,000,000) caps each reply, including any reasoning the model
+does; a reply that reaches it is discarded and nothing is applied. Leave a field
+empty to use the provider's default. Some models refuse a temperature or allow a
+smaller range; clear the field if requests start failing.
+
 **Test connection** (in **AI assistant**, and at the end of **Advanced**) sends
 one small message and reports a bad key, an unreachable server, the provider's
 own error (for example a retired model, with any key redacted), or no answer

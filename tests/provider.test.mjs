@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  parseGenerationSetting,
+  saveGenerationSetting,
   getProviderConfig,
   getCustomProvider,
   PROVIDER_PRESETS,
@@ -1083,4 +1085,124 @@ test("connection test does not guess why a server was unreachable", async (t) =>
       String(error),
     );
   }
+});
+
+test("temperature and max tokens accept their range, blank, and nothing else", () => {
+  for (const [text, value] of [
+    ["0", 0],
+    ["0.25", 0.25],
+    [" 2 ", 2],
+    ["", "default"],
+    ["  ", "default"],
+  ])
+    assert.equal(parseGenerationSetting("temperature", text), value, text);
+  for (const text of ["-0.1", "2.1", "warm", "NaN", "Infinity"])
+    assert.equal(parseGenerationSetting("temperature", text), "invalid", text);
+  for (const [text, value] of [
+    ["16", 16],
+    ["4096", 4096],
+    ["1000000", 1_000_000],
+    ["", "default"],
+  ])
+    assert.equal(parseGenerationSetting("maxTokens", text), value, text);
+  for (const text of ["0", "15", "1000001", "100.5", "-100", "lots"])
+    assert.equal(parseGenerationSetting("maxTokens", text), "invalid", text);
+});
+
+test("temperature and max tokens are saved per provider and unset by default", (t) => {
+  const storage = new Map();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  const saved = () => {
+    const { temperature, maxTokens } = getProviderConfig();
+    return [temperature, maxTokens];
+  };
+  assert.ok(!("temperature" in getProviderConfig()));
+  assert.ok(!("maxTokens" in getProviderConfig()));
+  // Zero is a real temperature, not an empty field.
+  assert.equal(saveGenerationSetting("temperature", "0"), true);
+  assert.equal(saveGenerationSetting("maxTokens", "4096"), true);
+  assert.deepEqual(saved(), [0, 4096]);
+
+  saveProviderProfile("groq");
+  assert.deepEqual(saved(), [undefined, undefined]);
+  saveGenerationSetting("temperature", "1.2");
+  saveProviderProfile("custom");
+  assert.deepEqual(saved(), [undefined, undefined]);
+  saveProviderProfile("groq");
+  assert.deepEqual(saved(), [1.2, undefined]);
+  saveProviderProfile("openrouter");
+  assert.deepEqual(saved(), [0, 4096]);
+
+  // Out of range keeps the saved value; blank goes back to the default.
+  assert.equal(saveGenerationSetting("temperature", "3"), false);
+  assert.deepEqual(saved(), [0, 4096]);
+  assert.equal(saveGenerationSetting("temperature", ""), true);
+  assert.deepEqual(saved(), [undefined, 4096]);
+  // A stored value this version can't use falls back to the default.
+  storage.set("agentica.preset.openrouter.maxTokens", "lots");
+  assert.deepEqual(saved(), [undefined, undefined]);
+});
+
+test("canvas requests carry temperature and max tokens only when set", async (t) => {
+  const bodies = [];
+  let reply = () => response({ content: "Done." });
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    bodies.push(JSON.parse(options.body));
+    return reply();
+  });
+  const run = (provider) =>
+    runCanvasAgent(start(), {
+      provider,
+      tools: false,
+      signal: new AbortController().signal,
+    });
+  await run(custom());
+  assert.ok(!("temperature" in bodies[0]));
+  assert.ok(!("max_tokens" in bodies[0]));
+  const set = { ...custom(), temperature: 0, maxTokens: 4096 };
+  await run(set);
+  assert.equal(bodies[1].temperature, 0);
+  assert.equal(bodies[1].max_tokens, 4096);
+  await run({ ...set, kind: "openrouter" });
+  assert.equal(bodies[2].temperature, 0);
+  assert.equal(bodies[2].max_tokens, 4096);
+
+  // Errors point at the settings that can cause them.
+  reply = () => new Response("{}", { status: 400 });
+  await assert.rejects(run(set), /temperature and max tokens/);
+  await assert.rejects(
+    run(custom()),
+    (error) => !/temperature/.test(error.message),
+  );
+  reply = () =>
+    Response.json({
+      choices: [{ message: { content: "Do" }, finish_reason: "length" }],
+    });
+  await assert.rejects(run(set), /max tokens limit.*nothing was applied/);
+  await assert.rejects(run(custom()), /cut short/);
+});
+
+test("connection test sends the temperature but keeps its own small token limit", async (t) => {
+  const bodies = [];
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    bodies.push(JSON.parse(options.body));
+    return response({ content: "OK" });
+  });
+  const signal = new AbortController().signal;
+  await checkProvider(custom(), signal);
+  await checkProvider({ ...custom(), temperature: 0, maxTokens: 4096 }, signal);
+  assert.ok(!("temperature" in bodies[0]));
+  assert.equal(bodies[1].temperature, 0);
+  assert.equal(bodies[1].max_tokens, 16);
 });
