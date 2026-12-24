@@ -1272,3 +1272,56 @@ test("OpenAI's own address gets max_completion_tokens, every other server max_to
     });
   await assert.rejects(run({ ...openai, maxTokens: 16 }), /max tokens limit/);
 });
+
+test("a refused canvas request shows the provider's reason without the key or image data", async (t) => {
+  let reply;
+  t.mock.method(globalThis, "fetch", async () => reply());
+  const failure = (message, status = 400) => {
+    reply = () => Response.json({ error: { message } }, { status });
+    return runCanvasAgent(start(), {
+      provider: { ...custom(), maxTokens: 100_000 },
+      tools: false,
+      signal: new AbortController().signal,
+    }).then(
+      () => assert.fail("the request should be refused"),
+      (error) => error.message,
+    );
+  };
+  assert.match(
+    await failure("max_tokens must be at most 32768."),
+    /^Provider request failed \(400\): max_tokens must be at most 32768\. Check the model's availability, .*max tokens/,
+  );
+  const echoed = await failure(
+    `Bad key custom-key for data:image/png;base64,${"A".repeat(300)} here`,
+  );
+  assert.match(echoed, /Bad key \[redacted\] for \[data\] here\. Check/);
+  // A key that would straddle the length limit is removed whole.
+  const long = await failure(`${"x".repeat(195)} custom-key`);
+  assert.ok(!long.includes("cust"), long);
+  // A refused key gets no reason; a page or an unreadable body gets the status.
+  assert.match(
+    await failure("Denied for org-1", 403),
+    /failed \(403\)\. Check/,
+  );
+  reply = () => new Response("<html>Bad gateway</html>", { status: 502 });
+  const options = {
+    provider: custom(),
+    tools: false,
+    signal: new AbortController().signal,
+  };
+  await assert.rejects(
+    runCanvasAgent(start(), options),
+    /failed \(502\)\. Check/,
+  );
+  reply = () => ({
+    ok: false,
+    status: 500,
+    text: async () => {
+      throw new TypeError("terminated");
+    },
+  });
+  await assert.rejects(
+    runCanvasAgent(start(), options),
+    /failed \(500\)\. Check/,
+  );
+});

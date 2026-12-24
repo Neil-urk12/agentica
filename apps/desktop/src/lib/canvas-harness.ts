@@ -103,6 +103,7 @@ type ChatReply = {
   ok: boolean;
   status: number;
   json(): Promise<unknown>;
+  text(): Promise<string>;
 };
 
 export type HarnessDeps = {
@@ -113,6 +114,8 @@ export type HarnessDeps = {
   /** "OpenRouter" or "Provider", for error messages. */
   label: string;
   post(body: string, signal: AbortSignal): Promise<ChatReply>;
+  /** The provider's reason for refusing a request, safe to show and save. */
+  refusal?(response: ChatReply): Promise<string>;
   read(nodeIds: string[]): Promise<RuntimeResult<"conversation.read">>;
   /** Enabled read-only MCP tools for this turn, and the runtime call that runs them. */
   mcp?: {
@@ -276,10 +279,14 @@ export async function runCanvasTurn(
           `The request with its selected images exceeds the ${budget.totalRequestBytes / (1024 * 1024)} MiB limit. Select fewer or smaller images; nothing was sent or truncated.`,
         );
       const response = await deps.post(body, signal);
-      if (!response.ok)
+      if (!response.ok) {
+        // An unreadable reason leaves the status, which is enough to go on.
+        const reason = await deps.refusal?.(response).catch(() => "");
+        signal.throwIfAborted();
         throw new Error(
-          `${label} request failed (${response.status}). Check the model's availability, ${checks} in Settings.`,
+          `${label} request failed (${response.status})${reason ? `: ${reason}` : ""}. Check the model's availability, ${checks} in Settings.`,
         );
+      }
       const reply = (await response.json()) as {
         error?: { message?: string };
         usage?: { total_tokens?: unknown };
