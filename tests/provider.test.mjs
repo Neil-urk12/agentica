@@ -1391,3 +1391,33 @@ test("the provider's reason is found when it is nested, listed, or sent with a 2
   ))
     assert.doesNotMatch(shown, /org-1/);
 });
+
+test("a shortened reason never keeps half an emoji, which could not be saved", async (t) => {
+  let message;
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { message } }, { status: 400 }),
+  );
+  const refused = () =>
+    runCanvasAgent(start(), {
+      provider: custom(),
+      tools: false,
+      signal: new AbortController().signal,
+    }).then(
+      () => assert.fail("the request should be refused"),
+      (error) => error.message,
+    );
+  // The cut at 200 falls inside, just after, and just before the emoji.
+  for (const [before, kept] of [
+    [199, false],
+    [198, true],
+    [200, false],
+  ]) {
+    message = `${"x".repeat(before)}😀 and more`;
+    const shown = await refused();
+    assert.ok(shown.isWellFormed(), `${before} characters before`);
+    assert.equal(shown.includes("😀"), kept, `${before} characters before`);
+  }
+  // A provider can send half an emoji itself.
+  message = "Bad input \ud83d here";
+  assert.ok((await refused()).isWellFormed());
+});

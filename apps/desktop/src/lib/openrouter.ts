@@ -253,6 +253,8 @@ function errorDetail(body: string, key: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 200)
+    // Half an emoji, from the cut or the provider, can't be saved with the chat.
+    .replace(/\p{Surrogate}/gu, "")
     .replace(/\.$/, "");
 }
 
