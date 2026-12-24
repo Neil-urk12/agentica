@@ -25,6 +25,8 @@ installers and publishes the release. Keep validation evidence in the
 - **Test connection** sends the temperature too, so a model that refuses it is
   reported with the provider's reason. When a reply stops at your max tokens,
   the chat says to raise the limit.
+- Changed: when a provider refuses a canvas request, the chat error includes the
+  provider's reason, with the key and any image data removed.
 
 ### Test connection with status and latency (2026-12-23)
 

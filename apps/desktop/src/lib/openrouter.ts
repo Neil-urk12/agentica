@@ -201,8 +201,12 @@ export type ProviderCheck = (
 
 const CHECK_TIMEOUT_MS = 30_000;
 
-/** The message in an error body, if the provider sent one. */
-function errorDetail(body: string): string {
+/**
+ * The message in an error body, if the provider sent one. The key and inline
+ * image data are taken out before it is shortened, so no part of either is
+ * shown or saved with the chat, even if a provider echoes the request.
+ */
+function errorDetail(body: string, key: string): string {
   let text = body;
   try {
     const data = JSON.parse(body) as {
@@ -219,7 +223,12 @@ function errorDetail(body: string): string {
     // Plain-text bodies are shown as received; HTML pages are not.
     if (/^\s*</.test(body)) text = "";
   }
-  return text.replace(/\s+/g, " ").trim().slice(0, 200);
+  return redact(text, key)
+    .replace(/data:[^\s"',]*,[^\s"']*/gi, "[data]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200)
+    .replace(/\.$/, "");
 }
 
 /** Never echo the key back, even if a provider includes it in an error. */
@@ -281,13 +290,11 @@ export async function checkProvider(
       return { result: "key", ...answered };
     if (!response.ok) {
       // The provider's own message names retired or unknown models.
-      const reason = redact(
-        errorDetail(
-          await response.text().catch((error) => {
-            if (timer.signal.aborted) throw error;
-            return "";
-          }),
-        ),
+      const reason = errorDetail(
+        await response.text().catch((error) => {
+          if (timer.signal.aborted) throw error;
+          return "";
+        }),
         provider.apiKey,
       );
       signal.throwIfAborted();
@@ -419,13 +426,11 @@ export async function listProviderModels(
     if (response.status === 401 || response.status === 403)
       return { result: "key" };
     if (!response.ok) {
-      const reason = redact(
-        errorDetail(
-          await response.text().catch((error) => {
-            if (timer.signal.aborted) throw error;
-            return "";
-          }),
-        ),
+      const reason = errorDetail(
+        await response.text().catch((error) => {
+          if (timer.signal.aborted) throw error;
+          return "";
+        }),
         apiKey,
       );
       signal.throwIfAborted();
@@ -522,5 +527,10 @@ export async function runCanvasAgent(
             : "Could not reach the custom provider. Check its base URL in Settings, connection, and CORS configuration. Redirects are unsupported; use the final API base URL.",
         );
       }),
+    refusal: async (response) => {
+      // A refused key needs no reason, and such messages can quote credentials.
+      if (response.status === 401 || response.status === 403) return "";
+      return errorDetail(await response.text(), apiKey);
+    },
   });
 }
