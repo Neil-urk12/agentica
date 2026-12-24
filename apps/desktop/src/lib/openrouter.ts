@@ -244,8 +244,15 @@ export async function checkProvider(
     model: provider.model,
     messages: [{ role: "user", content: "Reply with OK." }],
     // Sent so a temperature the model refuses shows up here, with its reason.
+    // Canvas requests with tools require OpenRouter to honor every parameter;
+    // without that it drops an unsupported temperature and the check passes.
     ...(provider.temperature !== undefined
-      ? { temperature: provider.temperature }
+      ? {
+          temperature: provider.temperature,
+          ...(provider.kind !== "custom"
+            ? { provider: { require_parameters: true } }
+            : {}),
+        }
       : {}),
     max_tokens: 16,
   });
@@ -286,7 +293,7 @@ export async function checkProvider(
       timer.signal.throwIfAborted();
       return {
         result: "other",
-        detail: `The AI service returned error ${response.status}${reason ? `: ${reason}` : ""}. Check the model in Advanced.`,
+        detail: `The AI service returned error ${response.status}${reason ? `: ${reason}` : ""}. Check the model${provider.temperature !== undefined ? " and temperature" : ""} in Advanced.`,
         ...answered,
       };
     }

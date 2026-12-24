@@ -1206,3 +1206,28 @@ test("connection test sends the temperature but keeps its own small token limit"
   assert.equal(bodies[1].temperature, 0);
   assert.equal(bodies[1].max_tokens, 16);
 });
+
+test("connection test is as strict as canvas requests about an OpenRouter temperature", async (t) => {
+  // OpenRouter drops parameters a model doesn't take, unless they are required.
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const body = JSON.parse(options.body);
+    return body.provider?.require_parameters && "temperature" in body
+      ? Response.json(
+          { error: { message: "No endpoints found that can handle these" } },
+          { status: 404 },
+        )
+      : response({ content: "OK" });
+  });
+  const signal = new AbortController().signal;
+  const router = { ...custom(), kind: "openrouter" };
+  assert.equal((await checkProvider(router, signal)).result, "ok");
+  const refused = await checkProvider({ ...router, temperature: 0.2 }, signal);
+  assert.equal(refused.result, "other");
+  assert.match(
+    refused.detail,
+    /404: No endpoints found.*Check the model and temperature in Advanced/,
+  );
+  // Other servers don't know the OpenRouter field, so it isn't sent to them.
+  const other = await checkProvider({ ...custom(), temperature: 0.2 }, signal);
+  assert.equal(other.result, "ok");
+});
