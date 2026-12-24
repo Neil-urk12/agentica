@@ -73,6 +73,11 @@ cancelled. Tag pushes run no checks, so tag only commits that passed CI on
 builds installers and publishes a release
 ([how to cut one](../running.md#cutting-a-release)).
 
+Both workflows pin one exact Rust version, so a new release cannot fail the checks
+by itself. To raise it, change `dtolnay/rust-toolchain@<version>` in `ci.yml`
+(twice) and `release.yml` (once) in one pull request, and fix any new Clippy
+warnings there. The pin does not change the Rust on your machine.
+
 ## Protocol
 
 Every request is a JSON envelope. The schemas are in
