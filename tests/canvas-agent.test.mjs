@@ -579,6 +579,63 @@ test("round exhaustion keeps staged edits as a partial proposal, or fails when n
   await assert.rejects(runCanvasAgent(start(), options()), /8-request limit/);
 });
 
+test("a reply cut off at its length limit keeps edits staged earlier, never its own", async (t) => {
+  const cutOff = (content, calls) => ({
+    ok: true,
+    json: async () => ({
+      choices: [
+        {
+          message: { content, ...(calls ? { tool_calls: calls } : {}) },
+          finish_reason: "length",
+        },
+      ],
+    }),
+  });
+  const edit = (n) =>
+    tool(n, { op: "updateText", nodeId: id(1), text: `Draft ${n}` });
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () =>
+    ++requests === 1
+      ? result("Drafting the note.", [edit(1)])
+      : cutOff("Now the", [edit(2)]),
+  );
+  const input = start();
+  const response = await runCanvasAgent(input, options());
+  assert.equal(requests, 2);
+  assert.equal(response.partial, "reply");
+  assert.deepEqual(
+    response.operations.map((operation) => operation.text),
+    ["Draft 1"],
+  );
+  assert.match(response.reply, /^Partial proposal: .*reply length limit/);
+  assert.match(response.reply, /Drafting the note\./);
+  assert.doesNotMatch(response.reply, /Now the/);
+  assert.deepEqual(input.context, context);
+
+  // With a limit of the user's own, the note names that setting.
+  requests = 0;
+  const provider = {
+    kind: "custom",
+    baseUrl: "https://api.example.com/v1",
+    apiKey: "test-only",
+    model: "test-model",
+    tools: true,
+    images: false,
+    maxTokens: 4096,
+  };
+  assert.match(
+    (await runCanvasAgent(start(), { ...options(), provider })).reply,
+    /max tokens limit/,
+  );
+
+  // Nothing staged before the cut: the turn still fails.
+  requests = 1;
+  await assert.rejects(
+    runCanvasAgent(start(), options()),
+    /cut short.*nothing was applied/,
+  );
+});
+
 test("request budget replaces the 16 KiB frame limit for model requests", async (t) => {
   const bodies = [];
   t.mock.method(globalThis, "fetch", async (_url, request) => {
