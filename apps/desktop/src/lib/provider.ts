@@ -306,6 +306,22 @@ export function normalizeBaseUrl(baseUrl: string): string {
     .replace(/\/(chat\/completions|models)$/, "");
 }
 
+/**
+ * The request field that caps a reply. OpenAI deprecated `max_tokens`, and its
+ * reasoning models refuse it; other servers may not know the newer name.
+ * Expects a validated config.
+ */
+export function maxTokensField(
+  config: ProviderConfig | undefined,
+): "max_tokens" | "max_completion_tokens" {
+  if (config?.kind !== "custom") return "max_tokens";
+  const { hostname } = new URL(config.baseUrl);
+  // Regional addresses such as eu.api.openai.com follow the same rules.
+  return hostname === "api.openai.com" || hostname.endsWith(".api.openai.com")
+    ? "max_completion_tokens"
+    : "max_tokens";
+}
+
 export function validateProvider(config: ProviderConfig): ProviderConfig {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
   if (!config.model.trim())

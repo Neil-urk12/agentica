@@ -1231,3 +1231,44 @@ test("connection test is as strict as canvas requests about an OpenRouter temper
   const other = await checkProvider({ ...custom(), temperature: 0.2 }, signal);
   assert.equal(other.result, "ok");
 });
+
+test("OpenAI's own address gets max_completion_tokens, every other server max_tokens", async (t) => {
+  let body;
+  let reply = () => response({ content: "OK" });
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    body = JSON.parse(options.body);
+    return reply();
+  });
+  const signal = new AbortController().signal;
+  const run = (provider) =>
+    runCanvasAgent(start(), { provider, tools: false, signal });
+  for (const [baseUrl, sent, unused] of [
+    ["https://api.openai.com/v1", "max_completion_tokens", "max_tokens"],
+    ["https://eu.api.openai.com/v1/", "max_completion_tokens", "max_tokens"],
+    ["https://api.example.com/v1", "max_tokens", "max_completion_tokens"],
+    // A lookalike host is not OpenAI.
+    [
+      "https://api.openai.com.example.com/v1",
+      "max_tokens",
+      "max_completion_tokens",
+    ],
+    ["https://api.groq.com/openai/v1", "max_tokens", "max_completion_tokens"],
+  ]) {
+    const provider = { ...custom(), baseUrl, maxTokens: 4096 };
+    await run(provider);
+    assert.equal(body[sent], 4096, baseUrl);
+    assert.ok(!(unused in body), baseUrl);
+    await checkProvider(provider, signal);
+    assert.equal(body[sent], 16, baseUrl);
+    assert.ok(!(unused in body), baseUrl);
+  }
+  const openai = { ...custom(), baseUrl: "https://api.openai.com/v1" };
+  await run(openai);
+  assert.ok(!("max_completion_tokens" in body), "unset is not sent");
+  // The limit is still named when a reply reaches it.
+  reply = () =>
+    Response.json({
+      choices: [{ message: { content: "Do" }, finish_reason: "length" }],
+    });
+  await assert.rejects(run({ ...openai, maxTokens: 16 }), /max tokens limit/);
+});

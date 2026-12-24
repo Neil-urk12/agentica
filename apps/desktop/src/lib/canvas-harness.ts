@@ -240,7 +240,9 @@ export async function runCanvasTurn(
   const withTokens = (result: TurnResult): TurnResult =>
     tokens === undefined ? result : { ...result, tokens };
 
-  const limited = deps.request.max_tokens !== undefined;
+  const limited =
+    deps.request.max_tokens !== undefined ||
+    deps.request.max_completion_tokens !== undefined;
   // Models differ in the reply settings they accept, so name them when sent.
   const checks =
     limited || deps.request.temperature !== undefined
