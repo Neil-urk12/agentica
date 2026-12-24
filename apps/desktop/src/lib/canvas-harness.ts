@@ -68,8 +68,11 @@ export const BUDGET = Object.freeze({
   ms: 120_000,
 });
 export type Budget = typeof BUDGET;
-/** What can end a turn early: a harness budget, or the length of one reply. */
-export type TurnLimit = keyof Budget | "reply";
+/**
+ * What can end a turn early: a harness budget, the user's max tokens, or a
+ * limit on one reply that the model or server has of its own.
+ */
+export type TurnLimit = keyof Budget | "maxTokens" | "reply";
 const LIMIT_NAMES: Record<TurnLimit, string> = {
   rounds: "model request",
   toolCalls: "tool call",
@@ -77,6 +80,7 @@ const LIMIT_NAMES: Record<TurnLimit, string> = {
   totalRequestBytes: "request size with images",
   toolArgBytes: "tool argument size",
   ms: "time",
+  maxTokens: "max tokens",
   reply: "reply length",
 };
 
@@ -159,6 +163,30 @@ class Exhausted extends Error {
     super(message);
     this.limit = limit;
   }
+}
+
+type Usage = {
+  total_tokens?: unknown;
+  prompt_tokens?: unknown;
+  completion_tokens?: unknown;
+};
+
+/**
+ * Tokens one reply used, reasoning included, when the provider reports them.
+ * Some leave reasoning out of `completion_tokens` but count it in the total.
+ */
+function replyTokens(usage: Usage | null | undefined): number | undefined {
+  const count = (value: unknown) =>
+    Number.isSafeInteger(value) && (value as number) >= 0
+      ? (value as number)
+      : undefined;
+  const completion = count(usage?.completion_tokens);
+  const total = count(usage?.total_tokens);
+  const prompt = count(usage?.prompt_tokens);
+  if (completion === undefined) return undefined;
+  return total !== undefined && prompt !== undefined
+    ? Math.max(completion, total - prompt)
+    : completion;
 }
 
 /** Embedded `<` is escaped so data can never close its delimiter. */
@@ -246,12 +274,11 @@ export async function runCanvasTurn(
   const withTokens = (result: TurnResult): TurnResult =>
     tokens === undefined ? result : { ...result, tokens };
 
-  const limited =
-    deps.request.max_tokens !== undefined ||
-    deps.request.max_completion_tokens !== undefined;
+  const maxTokens =
+    deps.request.max_tokens ?? deps.request.max_completion_tokens;
   // Models differ in the reply settings they accept, so name them when sent.
   const checks =
-    limited || deps.request.temperature !== undefined
+    maxTokens !== undefined || deps.request.temperature !== undefined
       ? "tool support, temperature and max tokens, or API key"
       : "tool support, or API key";
 
@@ -292,7 +319,7 @@ export async function runCanvasTurn(
       }
       const reply = (await response.json()) as {
         error?: { message?: string; code?: number | string };
-        usage?: { total_tokens?: unknown };
+        usage?: Usage | null;
         choices?: {
           finish_reason?: string;
           message?: { content?: string | null; tool_calls?: ToolCall[] };
@@ -321,13 +348,25 @@ export async function runCanvasTurn(
       )
         throw new Error(`${label} returned an invalid response.`);
       // The cut-off reply is dropped whole, since its edits may be incomplete.
-      if (choice?.finish_reason === "length")
+      if (choice?.finish_reason === "length") {
+        if (typeof maxTokens !== "number")
+          throw new Exhausted(
+            "reply",
+            "The model response was cut short. Ask for a smaller change; nothing was applied.",
+          );
+        // Raising the user's limit is no help when another one came first. The
+        // margin allows for providers that count a few tokens differently.
+        const spent = replyTokens(reply?.usage);
+        if (spent !== undefined && spent < maxTokens * 0.9)
+          throw new Exhausted(
+            "reply",
+            "The model response was cut short well before your max tokens, probably by the model's or server's own limit. Ask for a smaller change; nothing was applied.",
+          );
         throw new Exhausted(
-          "reply",
-          limited
-            ? "The model response reached the max tokens limit. Raise it in Settings › Advanced, or ask for a smaller change; nothing was applied."
-            : "The model response was cut short. Ask for a smaller change; nothing was applied.",
+          "maxTokens",
+          "The model response reached the max tokens limit. Raise it in Settings › Advanced, or ask for a smaller change; nothing was applied.",
         );
+      }
       const calls = message.tool_calls ?? [];
       if (!Array.isArray(calls))
         throw new Error("Invalid tool calls returned by the model.");
@@ -501,11 +540,7 @@ export async function runCanvasTurn(
       : error;
     if (!(exhausted instanceof Exhausted)) throw error;
     if (!operations.length) throw exhausted;
-    const name =
-      exhausted.limit === "reply" && limited
-        ? "max tokens"
-        : LIMIT_NAMES[exhausted.limit];
-    const note = `Partial proposal: the agent stopped at its ${name} limit before finishing. Review what it staged.`;
+    const note = `Partial proposal: the agent stopped at its ${LIMIT_NAMES[exhausted.limit]} limit before finishing. Review what it staged.`;
     const full = lastText ? `${note}\n\n${lastText}` : note;
     const reply =
       full.length <= LIMITS.text && finishFits(full, operations) ? full : note;

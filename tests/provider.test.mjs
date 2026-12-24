@@ -1509,3 +1509,35 @@ test("a long provider error is cleaned up without freezing the app", async (t) =
   );
   assert.ok(performance.now() - started < 5_000);
 });
+
+test("a cut-off reply only blames max tokens when that limit was reached", async (t) => {
+  let usage;
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      choices: [{ message: { content: "Do" }, finish_reason: "length" }],
+      usage,
+    }),
+  );
+  const run = (maxTokens = 4096) =>
+    runCanvasAgent(start(), {
+      provider: { ...custom(), maxTokens },
+      tools: false,
+      signal: new AbortController().signal,
+    });
+  const raise = /reached the max tokens limit\. Raise it/;
+  const own = /well before your max tokens.*own limit.*nothing was applied/;
+  // Unknown or null usage: the user's limit is the likely cause.
+  for (usage of [undefined, null, {}, { completion_tokens: "lots" }])
+    await assert.rejects(run(), raise);
+  for (const spent of [4096, 4095, 3900]) {
+    usage = { completion_tokens: spent };
+    await assert.rejects(run(), raise, `${spent}`);
+  }
+  // Reasoning can be missing from the reply's count but not from the total.
+  usage = { prompt_tokens: 100, completion_tokens: 5, total_tokens: 4196 };
+  await assert.rejects(run(), raise);
+  usage = { prompt_tokens: 100, completion_tokens: 4096, total_tokens: 4196 };
+  await assert.rejects(run(1_000_000), own);
+  usage = { completion_tokens: 2048 };
+  await assert.rejects(run(), own);
+});
