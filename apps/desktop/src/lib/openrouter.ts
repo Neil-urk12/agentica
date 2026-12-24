@@ -249,7 +249,8 @@ function bodyText(body: string): string {
  */
 function errorDetail(body: string, key: string): string {
   return redact(bodyText(body), key)
-    .replace(/data:[^\s"',]*,[^\s"']*/gi, "[data]")
+    // No ":" before the comma, so repeated "data:" text is only read once.
+    .replace(/data:[^\s"',:]*,[^\s"']*/gi, "[data]")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 200)

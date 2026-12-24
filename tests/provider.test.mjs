@@ -1421,3 +1421,21 @@ test("a shortened reason never keeps half an emoji, which could not be saved", a
   message = "Bad input \ud83d here";
   assert.ok((await refused()).isWellFormed());
 });
+
+test("a long provider error is cleaned up without freezing the app", async (t) => {
+  // Reading on from every "data:" to the end took minutes for this one.
+  const message = `${"data:".repeat(400_000)} end`;
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { message } }, { status: 400 }),
+  );
+  const started = performance.now();
+  await assert.rejects(
+    runCanvasAgent(start(), {
+      provider: custom(),
+      tools: false,
+      signal: new AbortController().signal,
+    }),
+    /failed \(400\): data:data:/,
+  );
+  assert.ok(performance.now() - started < 5_000);
+});
