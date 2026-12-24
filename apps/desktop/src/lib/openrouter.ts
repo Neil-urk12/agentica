@@ -248,15 +248,17 @@ function bodyText(body: string): string {
  * shown or saved with the chat, even if a provider echoes the request.
  */
 function errorDetail(body: string, key: string): string {
-  return redact(bodyText(body), key)
-    // No ":" before the comma, so repeated "data:" text is only read once.
-    .replace(/data:[^\s"',:]*,[^\s"']*/gi, "[data]")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 200)
-    // Half an emoji, from the cut or the provider, can't be saved with the chat.
-    .replace(/\p{Surrogate}/gu, "")
-    .replace(/\.$/, "");
+  return (
+    redact(bodyText(body), key)
+      // No ":" before the comma, so repeated "data:" text is only read once.
+      .replace(/data:[^\s"',:]*,[^\s"']*/gi, "[data]")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200)
+      // Half an emoji, from the cut or the provider, can't be saved with the chat.
+      .replace(/\p{Surrogate}/gu, "")
+      .replace(/\.$/, "")
+  );
 }
 
 /** Never echo the key back, even if a provider includes it in an error. */
@@ -278,22 +280,11 @@ export async function checkProvider(
       detail: error instanceof Error ? error.message : String(error),
     };
   }
-  const body = JSON.stringify({
-    model: provider.model,
-    messages: [{ role: "user", content: "Reply with OK." }],
-    // Sent so a temperature the model refuses shows up here, with its reason.
-    // Canvas requests with tools require OpenRouter to honor every parameter;
-    // without that it drops an unsupported temperature and the check passes.
-    ...(provider.temperature !== undefined
-      ? {
-          temperature: provider.temperature,
-          ...(provider.kind !== "custom"
-            ? { provider: { require_parameters: true } }
-            : {}),
-        }
-      : {}),
-    [maxTokensField(provider)]: 16,
-  });
+  const checked = new Intl.ListFormat("en").format([
+    "model",
+    ...(provider.temperature !== undefined ? ["temperature"] : []),
+    ...(provider.maxTokens !== undefined ? ["max tokens"] : []),
+  ]);
   // A check that never answers should report, not wait for the turn limit.
   const timer = new AbortController();
   const stop = () => timer.abort(signal.reason);
@@ -301,6 +292,27 @@ export async function checkProvider(
   const timeout = setTimeout(() => timer.abort(), CHECK_TIMEOUT_MS);
   try {
     signal.throwIfAborted();
+    const set =
+      provider.temperature !== undefined || provider.maxTokens !== undefined;
+    // Canvas requests with tools make OpenRouter honor every setting; without
+    // that it drops one the model doesn't take, and the check would pass. If
+    // the catalog can't be read, the strict request says what is wrong.
+    const strict =
+      set &&
+      provider.kind !== "custom" &&
+      (await canvasToolSupport(provider.model, timer.signal).catch(() => true));
+    signal.throwIfAborted();
+    timer.signal.throwIfAborted();
+    const body = JSON.stringify({
+      model: provider.model,
+      messages: [{ role: "user", content: "Reply with OK." }],
+      ...(strict ? { provider: { require_parameters: true } } : {}),
+      // The user's own settings, so one the model refuses shows up here.
+      ...(provider.temperature !== undefined
+        ? { temperature: provider.temperature }
+        : {}),
+      [maxTokensField(provider)]: provider.maxTokens ?? 16,
+    });
     const started = performance.now();
     const response = await postChat(
       provider,
@@ -329,7 +341,7 @@ export async function checkProvider(
       timer.signal.throwIfAborted();
       return {
         result: "other",
-        detail: `The AI service returned error ${response.status}${reason ? `: ${reason}` : ""}. Check the model${provider.temperature !== undefined ? " and temperature" : ""} in Advanced.`,
+        detail: `The AI service returned error ${response.status}${reason ? `: ${reason}` : ""}. Check the ${checked} in Advanced.`,
         ...answered,
       };
     }
