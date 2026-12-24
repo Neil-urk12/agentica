@@ -48,10 +48,12 @@ arguments over the per-call size limit) SHALL end the turn.
 
 ### Requirement: Partial proposals on budget exhaustion
 
-The harness SHALL keep staged edits when a budget runs out. When a turn ends because a round,
-tool-call, request, or wall-clock budget ran out, and at least one edit was staged
-successfully, the harness SHALL finish the turn as complete with the
-staged edits and a reply stating that the change is partial and which budget ran out. When no
+The harness SHALL keep staged edits when a budget runs out or a model reply is cut off at its
+length limit. When a turn ends because a round, tool-call, request, or wall-clock budget ran out,
+or because the provider reports that a reply stopped at its length limit, and at least one edit
+was staged successfully, the harness SHALL finish the turn as complete with the
+staged edits and a reply stating that the change is partial and which limit was reached. A cut-off
+reply SHALL be discarded whole: neither its text nor its tool calls are used. When no
 edit was staged, the turn SHALL fail as it does today. Cancellation by the user SHALL never
 produce a proposal.
 
@@ -63,6 +65,16 @@ produce a proposal.
 #### Scenario: Round limit without edits
 
 - **WHEN** the round budget runs out and no edit was staged
+- **THEN** the turn finishes as failed with no operations
+
+#### Scenario: Reply cut off after staged edits
+
+- **WHEN** the model staged 1 valid edit and its next reply, with another edit, is cut off at its length limit
+- **THEN** the turn finishes with the first edit as a pending proposal and a partial-change reply, and nothing from the cut-off reply is used
+
+#### Scenario: Reply cut off without edits
+
+- **WHEN** a reply is cut off at its length limit and no edit was staged
 - **THEN** the turn finishes as failed with no operations
 
 #### Scenario: User cancels
