@@ -623,10 +623,9 @@ test("a reply cut off at its length limit keeps edits staged earlier, never its 
     images: false,
     maxTokens: 4096,
   };
-  assert.match(
-    (await runCanvasAgent(start(), { ...options(), provider })).reply,
-    /max tokens limit/,
-  );
+  const limited = await runCanvasAgent(start(), { ...options(), provider });
+  assert.equal(limited.partial, "maxTokens");
+  assert.match(limited.reply, /max tokens limit/);
 
   // Nothing staged before the cut: the turn still fails.
   requests = 1;
