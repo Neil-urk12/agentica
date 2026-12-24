@@ -118,7 +118,7 @@ export type HarnessDeps = {
   label: string;
   post(body: string, signal: AbortSignal): Promise<ChatReply>;
   /** The provider's reason for refusing a request, safe to show and save. */
-  refusal?(response: ChatReply): Promise<string>;
+  refusal?(response: Pick<ChatReply, "status" | "text">): Promise<string>;
   read(nodeIds: string[]): Promise<RuntimeResult<"conversation.read">>;
   /** Enabled read-only MCP tools for this turn, and the runtime call that runs them. */
   mcp?: {
@@ -291,17 +291,25 @@ export async function runCanvasTurn(
         );
       }
       const reply = (await response.json()) as {
-        error?: { message?: string };
+        error?: { message?: string; code?: number | string };
         usage?: { total_tokens?: unknown };
         choices?: {
           finish_reason?: string;
           message?: { content?: string | null; tool_calls?: ToolCall[] };
         }[];
       } | null;
-      if (reply?.error)
+      if (reply?.error) {
+        // The provider can fail after answering 200; its status is in the body.
+        const reason = await deps
+          .refusal?.({
+            status: Number(reply.error.code),
+            text: async () => JSON.stringify(reply),
+          })
+          .catch(() => "");
         throw new Error(
-          `${label} could not complete this request. Check model availability and your API key in Settings.`,
+          `${label} could not complete this request${reason ? `: ${reason}` : ""}. Check model availability and your API key in Settings.`,
         );
+      }
       const used = reply?.usage?.total_tokens;
       if (Number.isSafeInteger(used) && (used as number) >= 0)
         tokens = used as number;
