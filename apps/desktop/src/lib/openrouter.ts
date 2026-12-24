@@ -6,6 +6,7 @@ import {
   type TurnResult,
 } from "./canvas-harness.ts";
 import {
+  maxTokensField,
   normalizeBaseUrl,
   validateProvider,
   type ProviderConfig,
@@ -254,7 +255,7 @@ export async function checkProvider(
             : {}),
         }
       : {}),
-    max_tokens: 16,
+    [maxTokensField(provider)]: 16,
   });
   // A check that never answers should report, not wait for the turn limit.
   const timer = new AbortController();
@@ -509,7 +510,7 @@ export async function runCanvasAgent(
         ? { temperature: provider.temperature }
         : {}),
       ...(provider?.maxTokens !== undefined
-        ? { max_tokens: provider.maxTokens }
+        ? { [maxTokensField(provider)]: provider.maxTokens }
         : {}),
     },
     post: (body, signal) =>
