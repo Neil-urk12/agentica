@@ -708,142 +708,6 @@ impl McpService {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn launch(command: &str, args: &[&str]) -> Launch {
-        Launch {
-            server_id: "s".into(),
-            command: command.into(),
-            args: args.iter().map(|a| (*a).to_owned()).collect(),
-            env: BTreeMap::new(),
-            enabled: true,
-        }
-    }
-
-    #[test]
-    fn a_silent_server_times_out_and_is_killed_on_drop() {
-        let mut client = Client::spawn(&launch("sleep", &["30"]), Arc::default(), 0).unwrap();
-        let started = Instant::now();
-        let outcome = client.request("tools/call", json!({}), Duration::from_millis(100));
-        assert!(matches!(outcome, Err(Fail::Timeout)));
-        assert!(started.elapsed() < Duration::from_secs(5));
-        drop(client);
-    }
-
-    #[test]
-    fn a_server_that_exits_is_reported_as_exited() {
-        let mut client = Client::spawn(&launch("true", &[]), Arc::default(), 0).unwrap();
-        let outcome = client.request("tools/list", json!({}), Duration::from_secs(5));
-        assert!(matches!(outcome, Err(Fail::Exited)));
-    }
-
-    #[test]
-    fn a_full_stdin_pipe_obeys_the_request_deadline() {
-        let mut client = Client::spawn(&launch("sleep", &["30"]), Arc::default(), 0).unwrap();
-        let started = Instant::now();
-        // Exceed pipe capacity while the child never reads stdin.
-        let outcome = client.request(
-            "tools/call",
-            json!({"text": "x".repeat(2 * 1024 * 1024)}),
-            Duration::from_millis(100),
-        );
-        assert!(matches!(outcome, Err(Fail::Timeout)));
-        assert!(started.elapsed() < Duration::from_secs(2));
-    }
-
-    #[test]
-    fn stop_interrupts_a_call_holding_the_client_lock() {
-        let service = McpService::new();
-        let server = service.server("s");
-        *lock(&server.client) =
-            Some(Client::spawn(&launch("sleep", &["30"]), server.stop.clone(), 0).unwrap());
-        thread::scope(|scope| {
-            let (started, ready) = mpsc::channel();
-            let server = server.clone();
-            let call = scope.spawn(move || {
-                let mut slot = lock(&server.client);
-                started.send(()).unwrap();
-                let result = slot.as_mut().unwrap().request(
-                    "tools/call",
-                    json!({"text": "x".repeat(2 * 1024 * 1024)}),
-                    CALL_TIMEOUT,
-                );
-                assert!(matches!(result, Err(Fail::Exited)));
-            });
-            ready.recv().unwrap();
-            let began = Instant::now();
-            service.stop("s");
-            assert!(began.elapsed() < Duration::from_secs(2));
-            call.join().unwrap();
-        });
-        assert!(lock(&server.client).is_none());
-    }
-
-    #[test]
-    fn input_schemas_are_always_objects() {
-        assert_eq!(object_schema(None), json!({"type": "object"}));
-        assert_eq!(object_schema(Some(&json!("x"))), json!({"type": "object"}));
-        let props = json!({"q": {"type": "string"}});
-        assert_eq!(
-            object_schema(Some(&json!({"properties": props}))),
-            json!({"type": "object", "properties": props})
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn dropping_a_client_ends_the_servers_children() {
-        // A launcher that keeps a child, like `npx` running node.
-        let client = Client::spawn(
-            &launch("sh", &["-c", "sleep 30 & echo $! >&2; wait"]),
-            Arc::default(),
-            0,
-        )
-        .unwrap();
-        let started = Instant::now();
-        let pid = loop {
-            let tail = String::from_utf8_lossy(&lock(&client.stderr))
-                .trim()
-                .to_owned();
-            if let Ok(pid) = tail.parse::<u32>() {
-                break pid;
-            }
-            assert!(started.elapsed() < Duration::from_secs(5), "no child pid");
-            thread::sleep(IO_POLL);
-        };
-        drop(client);
-        // Gone, or a zombie waiting for init to reap it.
-        let alive = || {
-            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-                !stat
-                    .rsplit(')')
-                    .next()
-                    .unwrap_or("")
-                    .trim_start()
-                    .starts_with('Z')
-            })
-        };
-        let ended = Instant::now();
-        while alive() {
-            assert!(
-                ended.elapsed() < Duration::from_secs(5),
-                "child {pid} survived"
-            );
-            thread::sleep(IO_POLL);
-        }
-    }
-
-    #[test]
-    fn results_are_cut_on_a_character_boundary() {
-        let result = json!({"content": [{"type": "text", "text": "é".repeat(RESULT_CAP)}]});
-        let text = result_text(&result);
-        assert!(text.ends_with(TRUNCATED));
-        assert!(text.len() <= RESULT_CAP + TRUNCATED.len());
-    }
-}
-
 /// True for a request the host must route to `handle_request` instead of the runtime lock.
 pub fn is_mcp_request(bytes: &[u8]) -> bool {
     serde_json::from_slice::<Value>(bytes)
@@ -1017,5 +881,141 @@ pub fn handle_request(
     match dispatch(service, &request.method, params, db) {
         Ok(result) => json!({ "protocolVersion": 1, "id": request.id, "result": result }),
         Err(failure) => crate::error(Some(&request.id), failure.code, &failure.message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn launch(command: &str, args: &[&str]) -> Launch {
+        Launch {
+            server_id: "s".into(),
+            command: command.into(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            env: BTreeMap::new(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn a_silent_server_times_out_and_is_killed_on_drop() {
+        let mut client = Client::spawn(&launch("sleep", &["30"]), Arc::default(), 0).unwrap();
+        let started = Instant::now();
+        let outcome = client.request("tools/call", json!({}), Duration::from_millis(100));
+        assert!(matches!(outcome, Err(Fail::Timeout)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(client);
+    }
+
+    #[test]
+    fn a_server_that_exits_is_reported_as_exited() {
+        let mut client = Client::spawn(&launch("true", &[]), Arc::default(), 0).unwrap();
+        let outcome = client.request("tools/list", json!({}), Duration::from_secs(5));
+        assert!(matches!(outcome, Err(Fail::Exited)));
+    }
+
+    #[test]
+    fn a_full_stdin_pipe_obeys_the_request_deadline() {
+        let mut client = Client::spawn(&launch("sleep", &["30"]), Arc::default(), 0).unwrap();
+        let started = Instant::now();
+        // Exceed pipe capacity while the child never reads stdin.
+        let outcome = client.request(
+            "tools/call",
+            json!({"text": "x".repeat(2 * 1024 * 1024)}),
+            Duration::from_millis(100),
+        );
+        assert!(matches!(outcome, Err(Fail::Timeout)));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn stop_interrupts_a_call_holding_the_client_lock() {
+        let service = McpService::new();
+        let server = service.server("s");
+        *lock(&server.client) =
+            Some(Client::spawn(&launch("sleep", &["30"]), server.stop.clone(), 0).unwrap());
+        thread::scope(|scope| {
+            let (started, ready) = mpsc::channel();
+            let server = server.clone();
+            let call = scope.spawn(move || {
+                let mut slot = lock(&server.client);
+                started.send(()).unwrap();
+                let result = slot.as_mut().unwrap().request(
+                    "tools/call",
+                    json!({"text": "x".repeat(2 * 1024 * 1024)}),
+                    CALL_TIMEOUT,
+                );
+                assert!(matches!(result, Err(Fail::Exited)));
+            });
+            ready.recv().unwrap();
+            let began = Instant::now();
+            service.stop("s");
+            assert!(began.elapsed() < Duration::from_secs(2));
+            call.join().unwrap();
+        });
+        assert!(lock(&server.client).is_none());
+    }
+
+    #[test]
+    fn input_schemas_are_always_objects() {
+        assert_eq!(object_schema(None), json!({"type": "object"}));
+        assert_eq!(object_schema(Some(&json!("x"))), json!({"type": "object"}));
+        let props = json!({"q": {"type": "string"}});
+        assert_eq!(
+            object_schema(Some(&json!({"properties": props}))),
+            json!({"type": "object", "properties": props})
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dropping_a_client_ends_the_servers_children() {
+        // A launcher that keeps a child, like `npx` running node.
+        let client = Client::spawn(
+            &launch("sh", &["-c", "sleep 30 & echo $! >&2; wait"]),
+            Arc::default(),
+            0,
+        )
+        .unwrap();
+        let started = Instant::now();
+        let pid = loop {
+            let tail = String::from_utf8_lossy(&lock(&client.stderr))
+                .trim()
+                .to_owned();
+            if let Ok(pid) = tail.parse::<u32>() {
+                break pid;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "no child pid");
+            thread::sleep(IO_POLL);
+        };
+        drop(client);
+        // Gone, or a zombie waiting for init to reap it.
+        let alive = || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                !stat
+                    .rsplit(')')
+                    .next()
+                    .unwrap_or("")
+                    .trim_start()
+                    .starts_with('Z')
+            })
+        };
+        let ended = Instant::now();
+        while alive() {
+            assert!(
+                ended.elapsed() < Duration::from_secs(5),
+                "child {pid} survived"
+            );
+            thread::sleep(IO_POLL);
+        }
+    }
+
+    #[test]
+    fn results_are_cut_on_a_character_boundary() {
+        let result = json!({"content": [{"type": "text", "text": "é".repeat(RESULT_CAP)}]});
+        let text = result_text(&result);
+        assert!(text.ends_with(TRUNCATED));
+        assert!(text.len() <= RESULT_CAP + TRUNCATED.len());
     }
 }
