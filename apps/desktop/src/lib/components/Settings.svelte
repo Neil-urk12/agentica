@@ -13,13 +13,16 @@
   import CodingAgents from "./CodingAgents.svelte";
   import type { SessionManager } from "../sessions";
   import {
+    GENERATION_LIMITS,
     PROVIDER_PRESETS,
     getProviderConfig,
     getProviderProfile,
     getCustomProvider,
+    saveGenerationSetting,
     saveImageInput,
     savePresetSetting,
     saveProviderProfile,
+    type GenerationSettings,
     type ProviderProfile,
   } from "../provider";
   import {
@@ -339,6 +342,34 @@
     flashSaved();
   }
 
+  /** What the reply fields start with; updating it while typing would rewrite them. */
+  let generation = $state<GenerationSettings>(initialProvider);
+  /** What requests use now, named when a typed value is refused. */
+  let inUse = $state<GenerationSettings>(initialProvider);
+  /** Fields whose typed value is out of range, so it wasn't saved. */
+  let rejected = $state({ temperature: false, maxTokens: false });
+
+  function onGenerationInput(
+    field: keyof GenerationSettings,
+    input: HTMLInputElement,
+  ) {
+    // A number field reports text it can't read as empty, not as a value.
+    const saved =
+      !input.validity.badInput && saveGenerationSetting(field, input.value);
+    rejected[field] = !saved;
+    if (!saved) {
+      savedMessage = "";
+      return;
+    }
+    inUse = getProviderConfig();
+    flashSaved();
+  }
+
+  function notSaved(field: keyof GenerationSettings, ask: string): string {
+    const current = inUse[field] ?? "the provider's default";
+    return `Not saved, so ${current} is still used. ${ask}`;
+  }
+
   let freeChoice: HTMLInputElement | undefined = $state();
 
   async function chooseSpecificModel() {
@@ -357,6 +388,8 @@
     custom = getCustomProvider();
     apiKey = value === "openrouter" ? getOpenRouterApiKey() : custom.apiKey;
     model = value === "openrouter" ? getOpenRouterModel() : custom.model;
+    generation = inUse = getProviderConfig();
+    rejected = { temperature: false, maxTokens: false };
     showKey = false;
     clearModelList();
     flashSaved();
@@ -860,6 +893,84 @@
             </div>
           </div>
         </section>
+
+        <!-- Each provider has its own values, so its fields start fresh. -->
+        {#key profile}
+          <section class="setting setting--stacked">
+            <span class="setting__icon"
+              ><Icon name="thermostat" size={20} /></span
+            >
+            <div class="setting__text">
+              <h3 id="provider-temperature-label">Temperature</h3>
+              <div class="setting__body">
+                <input
+                  id="provider-temperature"
+                  aria-labelledby="provider-temperature-label"
+                  aria-describedby="provider-temperature-hint"
+                  aria-invalid={rejected.temperature}
+                  type="number"
+                  min={GENERATION_LIMITS.temperature.min}
+                  max={GENERATION_LIMITS.temperature.max}
+                  step="0.1"
+                  value={generation.temperature}
+                  placeholder="Provider default"
+                  oninput={(event) =>
+                    onGenerationInput("temperature", event.currentTarget)}
+                  autocomplete="off"
+                />
+                <p
+                  id="provider-temperature-hint"
+                  class="setting__hint"
+                  class:setting__hint--warn={rejected.temperature}
+                  role="status"
+                >
+                  {rejected.temperature
+                    ? notSaved("temperature", "Enter a number from 0 to 2.")
+                    : "0 to 2. Lower is steadier for canvas edits, higher is more varied for ideas. Leave empty for the provider's default."}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section class="setting setting--stacked">
+            <span class="setting__icon"
+              ><Icon name="short_text" size={20} /></span
+            >
+            <div class="setting__text">
+              <h3 id="provider-max-tokens-label">Max tokens</h3>
+              <div class="setting__body">
+                <input
+                  id="provider-max-tokens"
+                  aria-labelledby="provider-max-tokens-label"
+                  aria-describedby="provider-max-tokens-hint"
+                  aria-invalid={rejected.maxTokens}
+                  type="number"
+                  min={GENERATION_LIMITS.maxTokens.min}
+                  max={GENERATION_LIMITS.maxTokens.max}
+                  step="1"
+                  value={generation.maxTokens}
+                  placeholder="Provider default"
+                  oninput={(event) =>
+                    onGenerationInput("maxTokens", event.currentTarget)}
+                  autocomplete="off"
+                />
+                <p
+                  id="provider-max-tokens-hint"
+                  class="setting__hint"
+                  class:setting__hint--warn={rejected.maxTokens}
+                  role="status"
+                >
+                  {rejected.maxTokens
+                    ? notSaved(
+                        "maxTokens",
+                        "Enter a whole number from 16 to 1,000,000.",
+                      )
+                    : "The longest a reply can be. A low limit can cut off canvas edits. Leave empty for the provider's default."}
+                </p>
+              </div>
+            </div>
+          </section>
+        {/key}
 
         <section class="setting setting--stacked">
           <span class="setting__icon"

@@ -56,7 +56,15 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   },
 ];
 
-export type ProviderConfig = {
+/** Optional limits on each reply. A missing value leaves the provider's default. */
+export type GenerationSettings = {
+  /** Sampling temperature: lower is more predictable, higher more varied. */
+  temperature?: number;
+  /** The most tokens one reply may use, including any reasoning. */
+  maxTokens?: number;
+};
+
+export type ProviderConfig = GenerationSettings & {
   kind: ProviderKind;
   baseUrl: string;
   apiKey: string;
@@ -164,6 +172,61 @@ export function savePresetSetting(
   }
 }
 
+export const GENERATION_LIMITS = {
+  temperature: { min: 0, max: 2, integer: false },
+  maxTokens: { min: 16, max: 1_000_000, integer: true },
+} as const satisfies Record<
+  keyof GenerationSettings,
+  { min: number; max: number; integer: boolean }
+>;
+
+/** A typed or stored value; blank means the provider's own default. */
+export function parseGenerationSetting(
+  field: keyof GenerationSettings,
+  text: string,
+): number | "default" | "invalid" {
+  if (!text.trim()) return "default";
+  const value = Number(text);
+  const { min, max, integer } = GENERATION_LIMITS[field];
+  const valid = integer ? Number.isInteger(value) : Number.isFinite(value);
+  return valid && value >= min && value <= max ? value : "invalid";
+}
+
+/**
+ * Save one reply setting for the selected provider, OpenRouter included; blank
+ * goes back to the provider's default. False when the value is out of range,
+ * which leaves the saved one as it was.
+ */
+export function saveGenerationSetting(
+  field: keyof GenerationSettings,
+  text: string,
+): boolean {
+  const value = parseGenerationSetting(field, text);
+  if (value === "invalid") return false;
+  try {
+    localStorage.setItem(
+      `agentica.preset.${getProviderProfile()}.${field}`,
+      value === "default" ? "" : String(value),
+    );
+  } catch {
+    // Storage may be unavailable, as with existing provider settings.
+  }
+  return true;
+}
+
+/** Only the settings that are set, so unset ones are never sent. */
+function generationSettings(profile: ProviderProfile): GenerationSettings {
+  const settings: GenerationSettings = {};
+  for (const field of ["temperature", "maxTokens"] as const) {
+    const value = parseGenerationSetting(
+      field,
+      stored(`preset.${profile}.${field}`),
+    );
+    if (typeof value === "number") settings[field] = value;
+  }
+  return settings;
+}
+
 export function getCustomProvider(): ProviderConfig {
   const profile = selectedPresetProfile();
   const preset = PROVIDER_PRESETS.find((entry) => entry.id === profile);
@@ -195,6 +258,7 @@ export function getCustomProvider(): ProviderConfig {
     model,
     tools: stored(`preset.${profile}.tools`, fallbackTools) === "true",
     images: stored(`preset.${profile}.images`) === imageScope(baseUrl, model),
+    ...generationSettings(profile),
   };
 }
 
@@ -208,6 +272,7 @@ export function getProviderConfig(): ProviderConfig {
         model: getOpenRouterModel(),
         tools: true,
         images: false,
+        ...generationSettings("openrouter"),
       };
 }
 

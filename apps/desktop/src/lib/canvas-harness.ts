@@ -240,6 +240,13 @@ export async function runCanvasTurn(
   const withTokens = (result: TurnResult): TurnResult =>
     tokens === undefined ? result : { ...result, tokens };
 
+  const limited = deps.request.max_tokens !== undefined;
+  // Models differ in the reply settings they accept, so name them when sent.
+  const checks =
+    limited || deps.request.temperature !== undefined
+      ? "tool support, temperature and max tokens, or API key"
+      : "tool support, or API key";
+
   async function loop(): Promise<TurnResult> {
     for (let round = 0; round < budget.rounds; round++) {
       signal.throwIfAborted();
@@ -269,7 +276,7 @@ export async function runCanvasTurn(
       const response = await deps.post(body, signal);
       if (!response.ok)
         throw new Error(
-          `${label} request failed (${response.status}). Check the model's availability, tool support, or API key in Settings.`,
+          `${label} request failed (${response.status}). Check the model's availability, ${checks} in Settings.`,
         );
       const reply = (await response.json()) as {
         error?: { message?: string };
@@ -295,7 +302,9 @@ export async function runCanvasTurn(
         throw new Error(`${label} returned an invalid response.`);
       if (choice?.finish_reason === "length")
         throw new Error(
-          "The model response was cut short. Ask for a smaller change; nothing was applied.",
+          limited
+            ? "The model response reached the max tokens limit. Raise it in Settings › Advanced, or ask for a smaller change; nothing was applied."
+            : "The model response was cut short. Ask for a smaller change; nothing was applied.",
         );
       const calls = message.tool_calls ?? [];
       if (!Array.isArray(calls))

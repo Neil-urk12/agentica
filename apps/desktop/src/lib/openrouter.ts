@@ -243,6 +243,10 @@ export async function checkProvider(
   const body = JSON.stringify({
     model: provider.model,
     messages: [{ role: "user", content: "Reply with OK." }],
+    // Sent so a temperature the model refuses shows up here, with its reason.
+    ...(provider.temperature !== undefined
+      ? { temperature: provider.temperature }
+      : {}),
     max_tokens: 16,
   });
   // A check that never answers should report, not wait for the turn limit.
@@ -493,6 +497,12 @@ export async function runCanvasAgent(
       model: provider?.model ?? start.turn.model,
       ...(options.tools && provider?.kind !== "custom"
         ? { provider: { require_parameters: true } }
+        : {}),
+      ...(provider?.temperature !== undefined
+        ? { temperature: provider.temperature }
+        : {}),
+      ...(provider?.maxTokens !== undefined
+        ? { max_tokens: provider.maxTokens }
         : {}),
     },
     post: (body, signal) =>

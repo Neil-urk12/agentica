@@ -12,6 +12,19 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Temperature and max tokens (2026-12-24)
+
+- Added: Settings → Advanced has **Temperature** (0 to 2) and **Max tokens**
+  (16 to 1,000,000) fields. They are sent with every canvas request as
+  `temperature` and `max_tokens`. Each provider keeps its own values on this
+  device (#27).
+- Both are empty by default, and an empty field is not sent, so existing
+  installs keep the provider's own defaults. A value out of range is not saved,
+  and the field says so.
+- **Test connection** sends the temperature too, so a model that refuses it is
+  reported with the provider's reason. When a reply stops at your max tokens,
+  the chat says to raise the limit.
+
 ### Test connection with status and latency (2026-12-23)
 
 - Added: a **Test connection** button at the end of Settings → Advanced, next
