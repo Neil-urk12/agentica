@@ -1193,24 +1193,53 @@ test("canvas requests carry temperature and max tokens only when set", async (t)
   await assert.rejects(run(custom()), /cut short/);
 });
 
-test("connection test sends the temperature but keeps its own small token limit", async (t) => {
+test("connection test sends the settings canvas requests will use", async (t) => {
+  let reply = () => response({ content: "OK" });
   const bodies = [];
   t.mock.method(globalThis, "fetch", async (_url, options) => {
     bodies.push(JSON.parse(options.body));
-    return response({ content: "OK" });
+    return reply();
   });
   const signal = new AbortController().signal;
   await checkProvider(custom(), signal);
   await checkProvider({ ...custom(), temperature: 0, maxTokens: 4096 }, signal);
+  // With no limit set, the check caps its own reply.
   assert.ok(!("temperature" in bodies[0]));
+  assert.equal(bodies[0].max_tokens, 16);
   assert.equal(bodies[1].temperature, 0);
-  assert.equal(bodies[1].max_tokens, 16);
+  assert.equal(bodies[1].max_tokens, 4096);
+  reply = () =>
+    Response.json(
+      { error: { message: "max_tokens is above 32768" } },
+      { status: 400 },
+    );
+  const refused = async (settings) =>
+    (await checkProvider({ ...custom(), ...settings }, signal)).detail;
+  assert.match(
+    await refused({ maxTokens: 1_000_000 }),
+    /above 32768\. Check the model and max tokens in Advanced/,
+  );
+  assert.match(
+    await refused({ temperature: 1, maxTokens: 1_000_000 }),
+    /Check the model, temperature, and max tokens in Advanced/,
+  );
+  assert.match(await refused({}), /Check the model in Advanced/);
 });
 
-test("connection test is as strict as canvas requests about an OpenRouter temperature", async (t) => {
+test("connection test is as strict as canvas requests about OpenRouter settings", async (t) => {
+  let catalog = () =>
+    Response.json({
+      data: [
+        { id: "with-tools", supported_parameters: ["tools", "max_tokens"] },
+        { id: "chat-only", supported_parameters: ["max_tokens"] },
+      ],
+    });
+  let sent = [];
   // OpenRouter drops parameters a model doesn't take, unless they are required.
-  t.mock.method(globalThis, "fetch", async (_url, options) => {
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith("/models")) return catalog();
     const body = JSON.parse(options.body);
+    sent.push(body);
     return body.provider?.require_parameters && "temperature" in body
       ? Response.json(
           { error: { message: "No endpoints found that can handle these" } },
@@ -1219,14 +1248,39 @@ test("connection test is as strict as canvas requests about an OpenRouter temper
       : response({ content: "OK" });
   });
   const signal = new AbortController().signal;
-  const router = { ...custom(), kind: "openrouter" };
+  const router = { ...custom(), kind: "openrouter", model: "with-tools" };
   assert.equal((await checkProvider(router, signal)).result, "ok");
+  assert.ok(!("provider" in sent[0]));
   const refused = await checkProvider({ ...router, temperature: 0.2 }, signal);
   assert.equal(refused.result, "other");
   assert.match(
     refused.detail,
     /404: No endpoints found.*Check the model and temperature in Advanced/,
   );
+  // Max tokens is required too, as canvas requests with tools do.
+  sent = [];
+  await checkProvider({ ...router, maxTokens: 4096 }, signal);
+  assert.deepEqual(sent[0].provider, { require_parameters: true });
+
+  // Without tools, canvas requests let OpenRouter drop it, so this works.
+  sent = [];
+  const chatOnly = { ...router, model: "chat-only", temperature: 0.2 };
+  assert.equal((await checkProvider(chatOnly, signal)).result, "ok");
+  assert.ok(!("provider" in sent[0]));
+  await runCanvasAgent(start(), { provider: chatOnly, tools: false, signal });
+  assert.ok(!("provider" in sent[1]));
+
+  // An unknown model or an unreadable catalog keeps the strict request.
+  for (const broken of [
+    () => Response.json({ data: [] }),
+    () => new Response("", { status: 503 }),
+  ]) {
+    catalog = broken;
+    sent = [];
+    await checkProvider(chatOnly, signal);
+    assert.deepEqual(sent[0].provider, { require_parameters: true });
+  }
+
   // Other servers don't know the OpenRouter field, so it isn't sent to them.
   const other = await checkProvider({ ...custom(), temperature: 0.2 }, signal);
   assert.equal(other.result, "ok");
@@ -1258,7 +1312,7 @@ test("OpenAI's own address gets max_completion_tokens, every other server max_to
     await run(provider);
     assert.equal(body[sent], 4096, baseUrl);
     assert.ok(!(unused in body), baseUrl);
-    await checkProvider(provider, signal);
+    await checkProvider({ ...provider, maxTokens: undefined }, signal);
     assert.equal(body[sent], 16, baseUrl);
     assert.ok(!(unused in body), baseUrl);
   }
