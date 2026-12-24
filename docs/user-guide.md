@@ -148,14 +148,15 @@ goes from 0 to 2: low values suit canvas edits, higher ones brainstorming. Max
 tokens (16 to 1,000,000) caps each reply, including any reasoning the model
 does. A reply that reaches it is discarded; edits the agent staged earlier in the
 same turn are kept as a partial proposal to review. Leave a field empty to use
-the provider's default. To OpenAI's own address the limit is sent as
-`max_completion_tokens`, which its newer models need. Some models refuse a
+the provider's default. To OpenAI and Azure OpenAI addresses the limit is sent
+as `max_completion_tokens`, which their newer models need. Some models refuse a
 temperature or allow a smaller range; clear the field if requests start failing.
 
 **Test connection** (in **AI assistant**, and at the end of **Advanced**) sends
-one small message and reports a bad key, an unreachable server, the provider's
-own error (for example a retired model, with any key redacted), or no answer
-within 30 seconds. When the provider answers, it also shows the HTTP status and
+one small message with your temperature and max tokens, if set. It reports a bad
+key, an unreachable server, the provider's own error (for example a retired
+model or a setting it refuses, with any key redacted), or no answer within 30
+seconds. When the provider answers, it also shows the HTTP status and
 how long the answer took in milliseconds. **Cancel** stops a test that hangs.
 Testing never changes your settings.
 

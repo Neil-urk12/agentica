@@ -16,17 +16,21 @@ installers and publishes the release. Keep validation evidence in the
 
 - Added: Settings → Advanced has **Temperature** (0 to 2) and **Max tokens**
   (16 to 1,000,000) fields. They are sent with every canvas request as
-  `temperature` and `max_tokens`, or `max_completion_tokens` to OpenAI's own
-  address, where newer models refuse the older name. Each provider keeps its own
-  values on this device (#27).
+  `temperature` and `max_tokens`, or `max_completion_tokens` to OpenAI and Azure
+  OpenAI addresses, where newer models refuse the older name. Each provider
+  keeps its own values on this device (#27).
 - Both are empty by default, and an empty field is not sent, so existing
   installs keep the provider's own defaults. A value out of range is not saved,
   and the field says so.
-- **Test connection** sends the temperature too, so a model that refuses it is
+- **Test connection** sends both settings too, so a model that refuses one is
   reported with the provider's reason. When a reply stops at your max tokens,
-  the chat says to raise the limit.
+  the chat says to raise the limit; when it stops well before, the chat says the
+  model or server probably has its own.
 - Changed: when a provider refuses a canvas request, the chat error includes the
-  provider's reason, with the key and any image data removed.
+  provider's reason if it gave one, with the key and any image data removed.
+  This covers reasons OpenRouter relays from the model's host, lists of refused
+  fields, and errors sent with a 200 status. A refused key (401 or 403) shows
+  only the status.
 - Changed: when a reply is cut off after the agent has already staged edits in
   the same turn, those edits are kept as a partial proposal to review instead of
   being dropped. Nothing from the cut-off reply itself is used.
