@@ -306,6 +306,15 @@ export function normalizeBaseUrl(baseUrl: string): string {
     .replace(/\/(chat\/completions|models)$/, "");
 }
 
+/** Hosts, with their subdomains, that serve OpenAI's own models. */
+const OPENAI_HOSTS = [
+  // Regional addresses such as eu.api.openai.com follow the same rules.
+  "api.openai.com",
+  // Azure OpenAI: both forms its v1 API documents, one name per resource.
+  "openai.azure.com",
+  "services.ai.azure.com",
+];
+
 /**
  * The request field that caps a reply. OpenAI deprecated `max_tokens`, and its
  * reasoning models refuse it; other servers may not know the newer name.
@@ -316,8 +325,9 @@ export function maxTokensField(
 ): "max_tokens" | "max_completion_tokens" {
   if (config?.kind !== "custom") return "max_tokens";
   const { hostname } = new URL(config.baseUrl);
-  // Regional addresses such as eu.api.openai.com follow the same rules.
-  return hostname === "api.openai.com" || hostname.endsWith(".api.openai.com")
+  return OPENAI_HOSTS.some(
+    (host) => hostname === host || hostname.endsWith(`.${host}`),
+  )
     ? "max_completion_tokens"
     : "max_tokens";
 }
