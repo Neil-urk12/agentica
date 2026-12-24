@@ -1286,7 +1286,7 @@ test("connection test is as strict as canvas requests about OpenRouter settings"
   assert.equal(other.result, "ok");
 });
 
-test("OpenAI's own address gets max_completion_tokens, every other server max_tokens", async (t) => {
+test("OpenAI and Azure OpenAI addresses get max_completion_tokens, every other server max_tokens", async (t) => {
   let body;
   let reply = () => response({ content: "OK" });
   t.mock.method(globalThis, "fetch", async (_url, options) => {
@@ -1299,6 +1299,16 @@ test("OpenAI's own address gets max_completion_tokens, every other server max_to
   for (const [baseUrl, sent, unused] of [
     ["https://api.openai.com/v1", "max_completion_tokens", "max_tokens"],
     ["https://eu.api.openai.com/v1/", "max_completion_tokens", "max_tokens"],
+    [
+      "https://my-resource.openai.azure.com/openai/v1",
+      "max_completion_tokens",
+      "max_tokens",
+    ],
+    [
+      "https://my-resource.services.ai.azure.com/openai/v1/",
+      "max_completion_tokens",
+      "max_tokens",
+    ],
     ["https://api.example.com/v1", "max_tokens", "max_completion_tokens"],
     // A lookalike host is not OpenAI.
     [
@@ -1306,6 +1316,12 @@ test("OpenAI's own address gets max_completion_tokens, every other server max_to
       "max_tokens",
       "max_completion_tokens",
     ],
+    [
+      "https://my-openai.azure.com.example.com/v1",
+      "max_tokens",
+      "max_completion_tokens",
+    ],
+    ["https://notopenai.azure.com/v1", "max_tokens", "max_completion_tokens"],
     ["https://api.groq.com/openai/v1", "max_tokens", "max_completion_tokens"],
   ]) {
     const provider = { ...custom(), baseUrl, maxTokens: 4096 };
