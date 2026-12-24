@@ -1325,3 +1325,69 @@ test("a refused canvas request shows the provider's reason without the key or im
     /failed \(500\)\. Check/,
   );
 });
+
+test("the provider's reason is found when it is nested, listed, or sent with a 200", async (t) => {
+  let reply;
+  t.mock.method(globalThis, "fetch", async () => reply());
+  const signal = new AbortController().signal;
+  const reasons = async (body, status) => {
+    reply = () => Response.json(body, { status });
+    const chat = await runCanvasAgent(start(), {
+      provider: custom(),
+      tools: false,
+      signal,
+    }).then(
+      () => assert.fail("the request should be refused"),
+      (error) => error.message,
+    );
+    // The connection test shows it too, but never quotes the body of a 200.
+    if (status === 200) return [chat];
+    return [chat, (await checkProvider(custom(), signal)).detail];
+  };
+  const relayed = (raw, code = 400) => ({
+    error: {
+      message: "Provider returned error",
+      code,
+      metadata: { provider_name: "Host", raw },
+    },
+  });
+  for (const [body, status, reason] of [
+    // OpenRouter relays the host's own body as JSON text, plain text, or JSON.
+    [
+      relayed('{"error":{"message":"temperature is above 1"}}'),
+      400,
+      /: temperature is above 1\. Check/,
+    ],
+    [relayed("model is overloaded"), 429, /: model is overloaded\. Check/],
+    [relayed({ message: "too long" }), 400, /: too long\. Check/],
+    // With nothing usable beside it, the general message is still shown.
+    [relayed("<html>502</html>"), 502, /: Provider returned error\. Check/],
+    [relayed(undefined), 502, /: Provider returned error\. Check/],
+    // Validation errors list the refused fields, without the values sent.
+    [
+      {
+        detail: [
+          { loc: ["body", "temperature"], msg: "Too high", input: "secret" },
+          { loc: ["body", "messages", 0, "content"], msg: "Required" },
+        ],
+      },
+      422,
+      /: temperature: Too high; messages\.0\.content: Required\. Check/,
+    ],
+    // A provider can also fail after it has answered 200.
+    [
+      { error: { message: "Ran out of memory", code: 502 } },
+      200,
+      /: Ran out of memory\. Check/,
+    ],
+    [relayed("custom-key was sent"), 200, /: \[redacted\] was sent\. Check/],
+  ])
+    for (const shown of await reasons(body, status))
+      assert.match(shown, reason);
+  // A key refused in the body of a 200 is no more quoted than a 401.
+  for (const shown of await reasons(
+    { error: { message: "Denied for org-1", code: 401 } },
+    200,
+  ))
+    assert.doesNotMatch(shown, /org-1/);
+});

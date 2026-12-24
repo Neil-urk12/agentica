@@ -201,29 +201,54 @@ export type ProviderCheck = (
 
 const CHECK_TIMEOUT_MS = 30_000;
 
+/** What OpenRouter says when the reason is the one the model's own host sent. */
+const RELAYED_ERROR = /^provider returned error\.?$/i;
+
+/**
+ * The message inside a parsed error: a plain string, OpenAI's `error.message`,
+ * or `detail`, which can be a list with one entry per refused field.
+ */
+function errorText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value))
+    return value.map(errorText).filter(Boolean).join("; ");
+  if (!value || typeof value !== "object") return "";
+  const { error, detail, message, msg, loc, metadata } = value as Record<
+    string,
+    unknown
+  >;
+  if (typeof msg === "string") {
+    const field = Array.isArray(loc)
+      ? loc.filter((part) => part !== "body").join(".")
+      : "";
+    return field ? `${field}: ${msg}` : msg;
+  }
+  const text = errorText(error) || errorText(detail) || errorText(message);
+  if (!RELAYED_ERROR.test(text.trim())) return text;
+  // OpenRouter keeps the host's own answer, often as JSON text, beside this.
+  const raw = (metadata as { raw?: unknown } | null | undefined)?.raw;
+  return (typeof raw === "string" ? bodyText(raw) : errorText(raw)) || text;
+}
+
+/** The message in an error body; an HTML page or JSON without one has none. */
+function bodyText(body: string): string {
+  let data: unknown;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    // Plain-text bodies are shown as received; HTML pages are not.
+    return /^\s*</.test(body) ? "" : body;
+  }
+  return errorText(data);
+}
+
 /**
  * The message in an error body, if the provider sent one. The key and inline
  * image data are taken out before it is shortened, so no part of either is
  * shown or saved with the chat, even if a provider echoes the request.
  */
 function errorDetail(body: string, key: string): string {
-  let text = body;
-  try {
-    const data = JSON.parse(body) as {
-      detail?: unknown;
-      message?: unknown;
-      error?: { message?: unknown } | string;
-    };
-    const message =
-      typeof data.error === "string"
-        ? data.error
-        : (data.error?.message ?? data.detail ?? data.message);
-    text = typeof message === "string" ? message : "";
-  } catch {
-    // Plain-text bodies are shown as received; HTML pages are not.
-    if (/^\s*</.test(body)) text = "";
-  }
-  return redact(text, key)
+  return redact(bodyText(body), key)
     .replace(/data:[^\s"',]*,[^\s"']*/gi, "[data]")
     .replace(/\s+/g, " ")
     .trim()
