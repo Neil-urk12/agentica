@@ -168,11 +168,29 @@ app's origin.
 Turn **canvas tools** on only for models that support function calling. Without
 them a model can reply but cannot propose changes.
 
+### Custom instructions
+
+**Settings → AI assistant → Custom instructions** takes standing guidance for the
+assistant: a role, tone, language, or format, for example "I design games. Keep
+answers short and use bullet points." It is saved on this device as you type and
+applies from your next message, in every canvas and with every provider. Clear
+the field to remove it.
+
+The text can have up to 4,000 characters; longer text is not saved, and the last
+saved text stays in use. It is sent with every request, so long instructions
+leave less of the model's context for the canvas, which matters most for small
+local models. It comes after Agentica's own rules and can't change them: the
+assistant still only proposes edits, within the same scope. How closely a model
+follows it depends on the model.
+
+**Test connection** doesn't send the instructions, and coding agents in session
+tiles don't use them.
+
 ### Ask and review
 
 Select objects to focus a request, or clear the selection to use the whole
 canvas. The chip above the prompt shows the scope. Each request sends the
-provider your prompt; the position, size, text, extracted file text, and
+provider your prompt; your custom instructions, if any; the position, size, text, extracted file text, and
 connections of the selected objects, or of every note, drawing, file, and
 conversation card on the canvas; and up to eight earlier prompts and replies
 from the current chat, with their outcomes. Project folders, session tiles,

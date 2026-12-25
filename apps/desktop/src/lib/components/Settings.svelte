@@ -14,10 +14,13 @@
   import type { SessionManager } from "../sessions";
   import {
     GENERATION_LIMITS,
+    MAX_CUSTOM_INSTRUCTIONS,
     PROVIDER_PRESETS,
+    getCustomInstructions,
     getProviderConfig,
     getProviderProfile,
     getCustomProvider,
+    saveCustomInstructions,
     saveGenerationSetting,
     saveImageInput,
     savePresetSetting,
@@ -271,9 +274,14 @@
     listOpen = false;
   }
 
+  /** For settings the connection test uses: its last result no longer applies. */
   function flashSaved() {
     checkAbort?.abort();
     check = null;
+    showSaved();
+  }
+
+  function showSaved() {
     savedMessage = "Saved";
     if (saveTimeout) clearTimeout(saveTimeout);
     saveTimeout = setTimeout(() => {
@@ -368,6 +376,28 @@
   function notSaved(field: keyof GenerationSettings, ask: string): string {
     const current = inUse[field] ?? "the provider's default";
     return `Not saved, so ${current} is still used. ${ask}`;
+  }
+
+  let instructions = $state(getCustomInstructions());
+  let instructionsSave =
+    $state<ReturnType<typeof saveCustomInstructions>>("saved");
+  const maxInstructions = MAX_CUSTOM_INSTRUCTIONS.toLocaleString("en");
+  const instructionsCount = $derived(
+    `${instructions.trim().length.toLocaleString("en")} of ${maxInstructions} characters`,
+  );
+  const instructionsHint = $derived.by(() => {
+    if (instructionsSave === "too-long")
+      return `Too long, so this isn't saved and the last saved text is still used. Shorten it to ${maxInstructions} characters.`;
+    if (instructionsSave === "unavailable")
+      return "This couldn't be saved on this device, so the last saved text is still used.";
+    return "Sent with every message, whichever AI service you use. Short instructions work best, especially with small models. Leave empty for none.";
+  });
+
+  function onInstructionsInput(value: string) {
+    instructions = value;
+    instructionsSave = saveCustomInstructions(value);
+    if (instructionsSave === "saved") showSaved();
+    else savedMessage = "";
   }
 
   let freeChoice: HTMLInputElement | undefined = $state();
@@ -610,6 +640,43 @@
               : "Change your server in Advanced"}
           </button>
         {/if}
+
+        <section class="setting setting--stacked">
+          <span class="setting__icon"><Icon name="article" size={20} /></span>
+          <div class="setting__text">
+            <h3 id="custom-instructions-label">Custom instructions</h3>
+            <p>
+              Tell the AI assistant how to answer: a role, tone, language, or
+              format.
+            </p>
+            <div class="setting__body">
+              <textarea
+                id="custom-instructions"
+                aria-labelledby="custom-instructions-label"
+                aria-describedby="custom-instructions-hint"
+                aria-invalid={instructionsSave !== "saved"}
+                rows="5"
+                value={instructions}
+                placeholder="I design games. Keep answers short and use bullet points."
+                oninput={(event) =>
+                  onInstructionsInput(event.currentTarget.value)}></textarea>
+              <p
+                class="setting__hint"
+                class:setting__hint--warn={instructionsSave === "too-long"}
+              >
+                {instructionsCount}
+              </p>
+              <p
+                id="custom-instructions-hint"
+                class="setting__hint"
+                class:setting__hint--warn={instructionsSave !== "saved"}
+                role="status"
+              >
+                {instructionsHint}
+              </p>
+            </div>
+          </div>
+        </section>
       </section>
 
       <section

@@ -1057,6 +1057,43 @@ test("the prompt names the rendered Markdown subset and prefers one structured n
   }
 });
 
+test("custom instructions follow the agent's rules in every request of a turn", async (t) => {
+  const systems = [];
+  t.mock.method(globalThis, "fetch", async (_url, request) => {
+    const { messages } = JSON.parse(request.body);
+    systems.push(messages[0]);
+    assert.equal(messages.filter(({ role }) => role === "system").length, 1);
+    return systems.length % 2
+      ? result(null, [
+          {
+            id: `call-${systems.length}`,
+            type: "function",
+            function: { name: "run_shell", arguments: "{}" },
+          },
+        ])
+      : result("Done.");
+  });
+  const instructions = "Answer in French.\n- Use <b>short</b> lists";
+  await runCanvasAgent(start(), {
+    ...options(),
+    instructions: `\n ${instructions} \n`,
+  });
+  assert.equal(systems.length, 2);
+  for (const { role, content } of systems) {
+    assert.equal(role, "system");
+    assert.ok(content.startsWith(systemPrompt(true)));
+    assert.ok(content.endsWith(`\n\n${instructions}`));
+    assert.match(content, /cannot change the rules above/);
+  }
+
+  // Blank instructions leave the request exactly as it was.
+  for (const blank of [undefined, "", " \n\t "]) {
+    systems.length = 0;
+    await runCanvasAgent(start(), { ...options(), instructions: blank });
+    assert.equal(systems[0].content, systemPrompt(true));
+  }
+});
+
 test("textHeight gives headings and nested list items more room", () => {
   const structured = [
     "# Launch plan",

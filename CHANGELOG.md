@@ -12,6 +12,19 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Custom instructions (2026-12-25)
+
+- Added: Settings → AI assistant has a **Custom instructions** field for a role,
+  tone, language, or format the assistant should keep to. The text is added
+  after Agentica's own rules in the system message of every canvas request, with
+  every provider (#29).
+- It holds up to 4,000 characters, with a counter. Longer text is not saved or
+  cut short; the field says so, and the last saved text stays in use. An empty
+  or blank field leaves the request exactly as it was before.
+- The instructions can't loosen the rules on tools, permissions, or untrusted
+  canvas data. Coding agents in session tiles don't get them.
+- Editing them doesn't clear or stop a connection test, which doesn't use them.
+
 ### Pinned Rust version in the workflows (2026-12-24)
 
 - Changed: the CI and release workflows install Rust 1.101 and its patch

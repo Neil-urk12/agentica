@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  MAX_CUSTOM_INSTRUCTIONS,
+  getCustomInstructions,
+  saveCustomInstructions,
   parseGenerationSetting,
   saveGenerationSetting,
   getProviderConfig,
@@ -1540,4 +1543,51 @@ test("a cut-off reply only blames max tokens when that limit was reached", async
   await assert.rejects(run(1_000_000), own);
   usage = { completion_tokens: 2048 };
   await assert.rejects(run(), own);
+});
+
+test("custom instructions are saved for every provider and never cut", (t) => {
+  const storage = new Map();
+  let full = false;
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => {
+        if (full) throw new Error("quota");
+        storage.set(key, value);
+      },
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  assert.equal(getCustomInstructions(), "");
+  assert.equal(saveCustomInstructions("  Be brief.\n- Use lists\n"), "saved");
+  assert.equal(
+    storage.get("agentica.customInstructions"),
+    "Be brief.\n- Use lists",
+  );
+  for (const profile of ["groq", "custom", "openrouter"]) {
+    saveProviderProfile(profile);
+    assert.equal(getCustomInstructions(), "Be brief.\n- Use lists");
+  }
+
+  // Over the limit is refused whole, and the saved text stays in use.
+  const longest = "a".repeat(MAX_CUSTOM_INSTRUCTIONS);
+  assert.equal(saveCustomInstructions(`${longest}a`), "too-long");
+  assert.equal(getCustomInstructions(), "Be brief.\n- Use lists");
+  assert.equal(saveCustomInstructions(` ${longest} `), "saved");
+  assert.equal(getCustomInstructions(), longest);
+  full = true;
+  assert.equal(saveCustomInstructions("Other"), "unavailable");
+  assert.equal(getCustomInstructions(), longest);
+  full = false;
+
+  assert.equal(saveCustomInstructions(" \n\t "), "saved");
+  assert.equal(getCustomInstructions(), "");
+  // Stored text this version can't use counts as none.
+  storage.set("agentica.customInstructions", `${longest}a`);
+  assert.equal(getCustomInstructions(), "");
 });

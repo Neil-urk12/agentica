@@ -116,6 +116,8 @@ type ChatReply = {
 export type HarnessDeps = {
   signal: AbortSignal;
   tools: boolean;
+  /** The user's custom instructions, added to the system message. */
+  instructions?: string;
   /** Model ID and provider-specific request fields. */
   request: Record<string, unknown>;
   /** "OpenRouter" or "Provider", for error messages. */
@@ -234,7 +236,10 @@ export async function runCanvasTurn(
     ? offeredMcpTools(deps.mcp?.tools ?? [])
     : new Map<string, McpTool>();
   const messages: Message[] = [
-    { role: "system", content: systemPrompt(deps.tools, external.size > 0) },
+    {
+      role: "system",
+      content: systemPrompt(deps.tools, external.size > 0, deps.instructions),
+    },
   ];
   for (const previous of start.history) {
     messages.push({ role: "user", content: previous.prompt });
