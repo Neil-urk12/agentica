@@ -134,6 +134,7 @@
   } from "./lib/attachments";
   import {
     getActivePreset,
+    getCustomInstructions,
     getProviderConfig,
     validateProvider,
   } from "./lib/provider";
@@ -1073,6 +1074,7 @@
     try {
       const provider = validateProvider(getProviderConfig());
       const model = provider.model;
+      const instructions = getCustomInstructions();
       // Nothing is sent, and no turn is saved, when any selected image is unusable.
       if (imageCheck.problems.length)
         throw new Error(imageCheck.problems.join(" "));
@@ -1151,6 +1153,7 @@
         signal: controller.signal,
         tools,
         images,
+        instructions,
         provider,
         read: (nodeIds) =>
           editor.readConversation({

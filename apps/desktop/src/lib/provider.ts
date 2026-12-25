@@ -227,6 +227,35 @@ function generationSettings(profile: ProviderProfile): GenerationSettings {
   return settings;
 }
 
+/** Long enough for detailed guidance, small beside the 128 KiB request budget. */
+export const MAX_CUSTOM_INSTRUCTIONS = 4_000;
+
+/**
+ * The user's standing instructions for the AI assistant, the same for every
+ * provider. Empty when none are saved, or when the stored text is unusable.
+ */
+export function getCustomInstructions(): string {
+  const text = stored("customInstructions").trim();
+  return text.length <= MAX_CUSTOM_INSTRUCTIONS ? text : "";
+}
+
+/**
+ * Save the instructions; blank removes them. Text over the limit is refused
+ * rather than cut, which leaves the saved instructions as they were.
+ */
+export function saveCustomInstructions(
+  text: string,
+): "saved" | "too-long" | "unavailable" {
+  const value = text.trim();
+  if (value.length > MAX_CUSTOM_INSTRUCTIONS) return "too-long";
+  try {
+    localStorage.setItem("agentica.customInstructions", value);
+  } catch {
+    return "unavailable";
+  }
+  return "saved";
+}
+
 export function getCustomProvider(): ProviderConfig {
   const profile = selectedPresetProfile();
   const preset = PROVIDER_PRESETS.find((entry) => entry.id === profile);

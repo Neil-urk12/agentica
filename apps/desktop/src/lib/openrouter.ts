@@ -520,6 +520,7 @@ export async function runCanvasAgent(
     read: HarnessDeps["read"];
     mcp?: HarnessDeps["mcp"];
     images?: HarnessDeps["images"];
+    instructions?: HarnessDeps["instructions"];
     apiKey?: string;
     provider?: ProviderConfig;
     budget?: Budget;
@@ -544,6 +545,7 @@ export async function runCanvasAgent(
     read: options.read,
     mcp: options.mcp,
     images: options.images,
+    instructions: options.instructions,
     budget: options.budget,
     label: provider?.kind === "custom" ? "Provider" : "OpenRouter",
     request: {
