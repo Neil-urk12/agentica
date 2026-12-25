@@ -63,6 +63,11 @@
     watchSystemTheme,
     type ThemeChoice,
   } from "./lib/theme";
+  import {
+    readCanvasGrid,
+    saveCanvasGrid,
+    type CanvasGrid,
+  } from "./lib/canvas-grid";
   import { readLayout, saveLayout, type Layout } from "./lib/layout";
   import Composer from "./lib/components/Composer.svelte";
   import Reader from "./lib/components/Reader.svelte";
@@ -150,6 +155,7 @@
   } from "./lib/tools";
   import {
     Background,
+    BackgroundVariant,
     MarkerType,
     SelectionMode,
     SvelteFlow,
@@ -352,6 +358,7 @@
   // Tracked so a System choice follows the OS while the app is open.
   let systemDark = $state(systemPrefersDark());
   const theme = $derived(resolveTheme(themeChoice, systemDark));
+  let canvasGrid = $state<CanvasGrid>(readCanvasGrid());
   // Chrome only: switching never touches panels, the canvas, or sessions.
   let layout = $state<Layout>(readLayout());
   let recoveryCopy = $state("");
@@ -567,7 +574,6 @@
       if (document.activeElement === document.body) settingsButton?.focus();
     });
   });
-  const dark = $derived(theme === "dark");
   const connected = $derived(status === "connected");
   const working = $derived(editorState.busy || editorState.saving || busy);
   const canEdit = $derived(connected && !working && !editorState.dirty);
@@ -3770,7 +3776,15 @@
             }}
             onmove={(_, next) => editor.setViewport(next)}
           >
-            <Background patternColor={dark ? "#2c2c30" : "#d9dbe4"} gap={24} />
+            {#if canvasGrid !== "blank"}
+              <Background
+                variant={canvasGrid === "lines"
+                  ? BackgroundVariant.Lines
+                  : BackgroundVariant.Dots}
+                patternColor="var(--canvas-grid)"
+                gap={24}
+              />
+            {/if}
             <ViewportSync />
             <ViewportPortal target="back">
               {#each nodeGroupBoxes as box (box.groupId)}
@@ -4216,6 +4230,11 @@
       onThemeChange={(next) => {
         themeChoice = next;
         return saveThemeChoice(next);
+      }}
+      {canvasGrid}
+      onCanvasGridChange={(next) => {
+        canvasGrid = next;
+        return saveCanvasGrid(next);
       }}
       {layout}
       onLayoutChange={(next) => {
