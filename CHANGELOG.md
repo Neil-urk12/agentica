@@ -26,6 +26,11 @@ installers and publishes the release. Keep validation evidence in the
   canvas data. Coding agents in session tiles don't get them.
 - Editing them doesn't clear or stop a connection test, which doesn't use them.
 
+### Canvas backgrounds (2026-12-25)
+
+- Choose dots, grid lines, or a blank canvas in Settings → Appearance. The
+  pattern moves and scales with the canvas so guides stay aligned with nodes.
+
 ### Pinned Rust version in the workflows (2026-12-24)
 
 - Changed: the CI and release workflows install Rust 1.101 and its patch

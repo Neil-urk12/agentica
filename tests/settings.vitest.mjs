@@ -11,7 +11,7 @@ import Settings from "../apps/desktop/src/lib/components/Settings.svelte";
 afterEach(() => vi.unstubAllGlobals());
 
 // Whitespace collapsed, so source line wrapping cannot break the assertions.
-const view = (saved) => {
+const view = (saved, canvasGrid = "dots") => {
   vi.stubGlobal("localStorage", {
     getItem: (key) => saved[key] ?? null,
     setItem: () => assert.fail("opening Settings must not save anything"),
@@ -23,6 +23,8 @@ const view = (saved) => {
       sessions: { agents: [], connected: true },
       themeChoice: "system",
       onThemeChange: () => true,
+      canvasGrid,
+      onCanvasGridChange: () => true,
       layout: "classic",
       onLayoutChange: () => true,
       onClose: () => {},
@@ -31,6 +33,16 @@ const view = (saved) => {
 };
 const field = (body) =>
   body.match(/<textarea[^>]*id="custom-instructions"[^>]*>(.*?)<\/textarea>/);
+
+test("Appearance shows the selected canvas background without saving it", () => {
+  const options = view({}, "lines").match(
+    /<input[^>]*name="canvas-grid"[^>]*>/g,
+  );
+  assert.equal(options.length, 3);
+  const checked = options.filter((option) => /\bchecked\b/.test(option));
+  assert.equal(checked.length, 1);
+  assert.match(checked[0], /value="lines"/);
+});
 
 test("AI assistant settings show the saved custom instructions and their length", () => {
   const body = view({ "agentica.customInstructions": "Be brief." });
