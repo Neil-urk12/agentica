@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  readCanvasGrid,
+  saveCanvasGrid,
+} from "../apps/desktop/src/lib/canvas-grid.ts";
+import {
   readThemeChoice,
   resolveTheme,
   saveThemeChoice,
@@ -147,5 +151,26 @@ test("theme treats a missing matchMedia as light and watches nothing", () => {
     assert.equal(resolveTheme("system"), "light");
     const stop = watchSystemTheme(() => assert.fail("no system to watch"));
     stop();
+  });
+});
+
+test("canvas background defaults to dots and saves all three choices", () => {
+  const storage = memoryStorage();
+  withGlobal("localStorage", storage, () => {
+    assert.equal(readCanvasGrid(), "dots");
+    storage.values.set("agentica.canvasGrid", "unknown");
+    assert.equal(readCanvasGrid(), "dots");
+    for (const grid of ["lines", "blank", "dots"]) {
+      assert.equal(saveCanvasGrid(grid), true);
+      assert.equal(storage.values.get("agentica.canvasGrid"), grid);
+      assert.equal(readCanvasGrid(), grid);
+    }
+  });
+});
+
+test("canvas background still works without local storage", () => {
+  withGlobal("localStorage", undefined, () => {
+    assert.equal(readCanvasGrid(), "dots");
+    assert.equal(saveCanvasGrid("blank"), false);
   });
 });

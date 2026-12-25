@@ -5,6 +5,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { desktopMode } from "../runtime";
+  import type { CanvasGrid } from "../canvas-grid";
   import { THEME_CHOICES, type ThemeChoice } from "../theme";
   import type { Layout } from "../layout";
   import Icon from "./Icon.svelte";
@@ -45,6 +46,8 @@
     /** Agent detection; custom agent changes refresh it. */
     sessions: SessionManager;
     themeChoice: ThemeChoice;
+    canvasGrid: CanvasGrid;
+    onCanvasGridChange: (grid: CanvasGrid) => boolean;
     /** Section to open at; without one, narrow windows start at the category list. */
     section?: SettingsSection;
     /** Applies the theme now; false when it couldn't be saved for next launch. */
@@ -57,6 +60,8 @@
 
   let {
     themeChoice,
+    canvasGrid,
+    onCanvasGridChange,
     section,
     onThemeChange,
     layout,
@@ -89,6 +94,18 @@
   let themeNote = $state("");
   function chooseTheme(next: ThemeChoice) {
     themeNote = onThemeChange(next)
+      ? "Saved. Remembered on this device."
+      : "Applied to this window only. It couldn't be saved for future launches.";
+  }
+
+  let gridNote = $state("");
+  const grids: { id: CanvasGrid; label: string }[] = [
+    { id: "dots", label: "Dots" },
+    { id: "lines", label: "Grid lines" },
+    { id: "blank", label: "Blank" },
+  ];
+  function chooseGrid(next: CanvasGrid) {
+    gridNote = onCanvasGridChange(next)
       ? "Saved. Remembered on this device."
       : "Applied to this window only. It couldn't be saved for future launches.";
   }
@@ -665,6 +682,32 @@
             <p id="theme-note" class="setting__hint" role="status">
               {themeNote}
             </p>
+          </div>
+        </section>
+        <section class="setting setting--stacked">
+          <span class="setting__icon"><Icon name="grid_view" size={20} /></span>
+          <div class="setting__text">
+            <h3 id="grid-label">Canvas Background</h3>
+            <p>Choose a guide for lining up nodes or leave the canvas blank.</p>
+            <div
+              class="setting__body setting__choices"
+              role="radiogroup"
+              aria-labelledby="grid-label"
+            >
+              {#each grids as option (option.id)}
+                <label class="setting__choice">
+                  <input
+                    type="radio"
+                    name="canvas-grid"
+                    value={option.id}
+                    checked={canvasGrid === option.id}
+                    onchange={() => chooseGrid(option.id)}
+                  />
+                  <span>{option.label}</span>
+                </label>
+              {/each}
+            </div>
+            <p class="setting__hint" role="status">{gridNote}</p>
           </div>
         </section>
         <section class="setting setting--stacked">

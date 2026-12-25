@@ -32,6 +32,13 @@ that field's own undo. Creating, deleting, connecting, applied proposals, and
 panning or zooming are not undoable. History belongs to the open canvas and is
 cleared when you leave it; a step for an object deleted since is skipped.
 
+### Canvas background
+
+Under **Settings → Appearance → Canvas Background**, choose **Dots** (the
+default), **Grid lines** for graph paper, or **Blank** for a solid background.
+The choice takes effect immediately and applies to all canvases on this device.
+If the app cannot save it, the change lasts until you close the window.
+
 ### Layout
 
 **Settings → Appearance → Layout** chooses where the canvas controls sit:
