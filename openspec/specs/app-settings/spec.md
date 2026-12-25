@@ -86,6 +86,34 @@ a **Quality** choice. It MUST NOT show developer terms such as "base URL", "endp
 - **THEN** "Free" (stored as the existing default model) and "A specific model…" are offered
 - **AND** choosing "A specific model…" shows the **Advanced** section's model field
 
+### Requirement: Custom instructions for the AI assistant
+
+The **AI assistant** section SHALL offer a multiline **Custom instructions** field with a
+character count and a limit of 4,000 characters. The text SHALL be saved on this device as the
+user types and SHALL be the same for every provider. Leading and trailing whitespace SHALL NOT be
+saved, and a blank field SHALL remove the instructions. Text over the limit SHALL NOT be saved or
+cut; the field SHALL say so, and the last saved text SHALL stay in use.
+
+#### Scenario: Instructions survive a restart
+
+- **WHEN** the user types instructions, closes the app, and opens it again
+- **THEN** the field shows the same text and AI requests use it
+
+#### Scenario: Provider switched
+
+- **WHEN** the user has saved instructions and chooses another provider
+- **THEN** the same instructions are shown and used
+
+#### Scenario: Text over the limit
+
+- **WHEN** the user pastes 5,000 characters into the field
+- **THEN** the field keeps the pasted text, says it is too long and not saved, and requests use the last saved text
+
+#### Scenario: Storage rejects the write
+
+- **WHEN** the instructions can't be saved on this device
+- **THEN** the field says so instead of showing "Saved"
+
 ### Requirement: Check tests the current AI setup
 
 The **AI assistant** section SHALL offer a **Check** button that sends one minimal
