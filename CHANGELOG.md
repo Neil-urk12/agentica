@@ -14,9 +14,9 @@ installers and publishes the release. Keep validation evidence in the
 
 ### Pinned Rust version in the workflows (2026-12-24)
 
-- Changed: the CI and release workflows install Rust 1.101.0 instead of the
-  newest stable release, so a new Rust version can no longer fail the checks by
-  itself. Raising it is now a deliberate change
+- Changed: the CI and release workflows install Rust 1.101 and its patch
+  releases instead of the newest stable version, so moving to 1.102 or later can
+  no longer fail the checks by itself. Raising it is now a deliberate change
   ([how](docs/development/README.md#ci)).
 
 ### Temperature and max tokens (2026-12-24)
