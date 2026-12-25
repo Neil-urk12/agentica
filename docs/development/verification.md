@@ -1,5 +1,14 @@
 # Verification records
 
+## Canvas background (25 December 2026)
+
+In headless Chromium 156 on Debian 12 arm64, a fresh canvas showed dots.
+Switching between grid lines, dots, and blank in Appearance updated the
+background in both light and dark themes. Zooming in increased the pattern
+spacing by 25% per step for lines and dots. Blank removed the pattern.
+After selecting grid lines and reloading the page, the canvas still showed
+lines. This check covered browser mode only.
+
 ## Linux detached distribution and RPM prototype (M0-11)
 
 The [12 October 2026 Linux report](m0-11-linux.md) records built frontend delivery

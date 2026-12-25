@@ -59,6 +59,11 @@ An interactive diagram of the launch modes and connection lifecycle is in
 | Protocol         | `packages/protocol`                                    | TypeScript, Zod                                             | Request/response schemas and limits. Mirrors `contracts.rs`; fixtures in `tests/fixtures` check both sides agree.                         |
 | Landing page     | `apps/landing`                                         | Vite, static HTML                                           | Marketing site. Talks to nothing.                                                                                                         |
 
+The canvas background is a local appearance preference. The UI reads and
+writes `agentica.canvasGrid` in local storage. Svelte Flow draws the selected
+pattern in viewport coordinates. The preference stays out of canvas documents
+and the runtime protocol.
+
 ### Runtime modules
 
 | Module            | Owns                                                                   |
