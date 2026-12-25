@@ -61,7 +61,7 @@ build, and Node unit tests on Linux, then Rust format, Clippy, unit tests, and a
 desktop build. The native job runs only when Rust code, Cargo files, the shared
 `tests/fixtures` (Rust tests embed them), `package.json`, the pnpm lockfile, or
 the workflow change, and always on `main`. It runs on Linux, plus
-Windows for `main` and pull requests into `main`. The desktop build is a debug
+Windows and macOS for `main` and pull requests into `main`. The desktop build is a debug
 build except on `main`, which does a release build. A coverage job runs on pushes
 to `main` and `develop` only: `cargo llvm-cov` covers the Rust runtime, Node's
 built-in coverage and Vitest's V8 coverage cover the unit tests, and the lcov
@@ -73,10 +73,25 @@ cancelled. Tag pushes run no checks, so tag only commits that passed CI on
 builds installers and publishes a release
 ([how to cut one](../running.md#cutting-a-release)).
 
-Both workflows pin one exact Rust version, so a new release cannot fail the checks
-by itself. To raise it, change `dtolnay/rust-toolchain@<version>` in `ci.yml`
-(twice) and `release.yml` (once) in one pull request, and fix any new Clippy
-warnings there. The pin does not change the Rust on your machine.
+Both workflows pin Rust 1.101. They pick up its patch releases, but a newer version
+cannot fail the checks by itself. To raise it, in one pull request:
+
+1. Change `dtolnay/rust-toolchain@<version>` in `ci.yml` (twice) and `release.yml`
+   (once), and the version named here and in
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#setup).
+2. Run the CI workflow by hand on the branch (**Actions → CI → Run workflow**). Pull
+   requests into `develop` check Rust on Linux only; a manual run adds Windows and
+   macOS.
+3. Fix any new Clippy warnings on all three.
+
+The pin does not change the Rust on your machine. If `pnpm check:rust` disagrees
+with CI, use the same version in this repository
+(`rustup override unset` goes back):
+
+```sh
+rustup toolchain install 1.101 --component rustfmt,clippy
+rustup override set 1.101
+```
 
 ## Protocol
 
