@@ -22,8 +22,10 @@ Search existing issues first, then use a template:
 
 ## Setup
 
-You need Node.js 24, pnpm 11.6.0, and stable Rust with rustfmt and Clippy. Desktop
-work also needs the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+You need Node.js 24, pnpm 11.6.0, and stable Rust with rustfmt and Clippy. CI checks
+with Rust 1.101; [use the same version](docs/development/README.md#ci) if your
+results differ. Desktop work also needs the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 pnpm install --frozen-lockfile   # also enables the pre-commit hook
