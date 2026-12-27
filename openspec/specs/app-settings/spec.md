@@ -92,7 +92,8 @@ The **AI assistant** section SHALL offer a multiline **Custom instructions** fie
 character count and a limit of 4,000 characters. The text SHALL be saved on this device as the
 user types and SHALL be the same for every provider. Leading and trailing whitespace SHALL NOT be
 saved, and a blank field SHALL remove the instructions. Text over the limit SHALL NOT be saved or
-cut; the field SHALL say so, and the last saved text SHALL stay in use.
+cut: the instructions in use when the edit began SHALL go back in use, and the field SHALL say so
+and name them, or say that none are used.
 
 #### Scenario: Instructions survive a restart
 
@@ -107,12 +108,17 @@ cut; the field SHALL say so, and the last saved text SHALL stay in use.
 #### Scenario: Text over the limit
 
 - **WHEN** the user pastes 5,000 characters into the field
-- **THEN** the field keeps the pasted text, says it is too long and not saved, and requests use the last saved text
+- **THEN** the field keeps the pasted text, says it is too long and not saved, and requests use the earlier instructions
+
+#### Scenario: Typing past the limit
+
+- **WHEN** the user has saved "Answer in French.", replaces it, and types a 4,001st character
+- **THEN** requests use "Answer in French." again, not the first 4,000 characters of the new text
 
 #### Scenario: Storage rejects the write
 
 - **WHEN** the instructions can't be saved on this device
-- **THEN** the field says so instead of showing "Saved"
+- **THEN** the field says so instead of showing "Saved", and names the instructions still in use
 
 ### Requirement: Check tests the current AI setup
 

@@ -239,21 +239,29 @@ export function getCustomInstructions(): string {
   return text.length <= MAX_CUSTOM_INSTRUCTIONS ? text : "";
 }
 
+function storeCustomInstructions(text: string): boolean {
+  try {
+    localStorage.setItem("agentica.customInstructions", text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Save the instructions; blank removes them. Text over the limit is refused
- * rather than cut, which leaves the saved instructions as they were.
+ * rather than cut. Every keystroke is saved, so by then the start of that text
+ * is already in use: `before`, the instructions from before the edit, replaces it.
  */
 export function saveCustomInstructions(
   text: string,
+  before = getCustomInstructions(),
 ): "saved" | "too-long" | "unavailable" {
   const value = text.trim();
-  if (value.length > MAX_CUSTOM_INSTRUCTIONS) return "too-long";
-  try {
-    localStorage.setItem("agentica.customInstructions", value);
-  } catch {
-    return "unavailable";
-  }
-  return "saved";
+  const fits = value.length <= MAX_CUSTOM_INSTRUCTIONS;
+  if (fits && storeCustomInstructions(value)) return "saved";
+  storeCustomInstructions(before);
+  return fits ? "unavailable" : "too-long";
 }
 
 export function getCustomProvider(): ProviderConfig {

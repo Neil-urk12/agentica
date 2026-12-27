@@ -19,8 +19,9 @@ installers and publishes the release. Keep validation evidence in the
   after Agentica's own rules in the system message of every canvas request, with
   every provider (#29).
 - It holds up to 4,000 characters, with a counter. Longer text is not saved or
-  cut short; the field says so, and the last saved text stays in use. An empty
-  or blank field leaves the request exactly as it was before.
+  cut short: the instructions from before that edit go back in use, and the field
+  names them. An empty or blank field leaves the request exactly as it was
+  before.
 - The instructions can't loosen the rules on tools, permissions, or untrusted
   canvas data. Coding agents in session tiles don't get them.
 - Editing them doesn't clear or stop a connection test, which doesn't use them.
