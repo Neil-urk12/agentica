@@ -24,6 +24,11 @@ read over it SHALL be returned to the model as a rejected read and SHALL NOT end
 - **WHEN** a model request body would exceed the harness request budget
 - **THEN** the harness does not send it and ends the turn with a message naming the request budget
 
+#### Scenario: Custom instructions take the request over its budget
+
+- **WHEN** a model request body exceeds the harness request budget but would fit without the custom instructions
+- **THEN** the message also names the custom instructions and suggests shortening them
+
 #### Scenario: Wall-clock budget exceeded
 
 - **WHEN** a turn runs longer than its wall-clock budget

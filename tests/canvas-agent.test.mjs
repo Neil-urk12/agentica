@@ -654,6 +654,33 @@ test("request budget replaces the 16 KiB frame limit for model requests", async 
   assert.equal(bodies.length, 1, "an oversized request is never sent");
 });
 
+test("the size error names custom instructions only when they are what doesn't fit", async (t) => {
+  let sent = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    sent += 1;
+    return result("Fits.");
+  });
+  const run = (characters, instructions) => {
+    const turn = start();
+    turn.context.artifacts[0].text = "x".repeat(characters);
+    return runCanvasAgent(turn, { ...options(), instructions });
+  };
+  // CJK takes three bytes a character, so 4,000 of them take 12 KB.
+  const instructions = "中".repeat(4000);
+  const nearlyFull = BUDGET.requestBytes - 12_000;
+  await run(nearlyFull);
+  assert.equal(sent, 1);
+  await assert.rejects(
+    run(nearlyFull, instructions),
+    /your custom instructions exceed the 128 KiB request budget\. Shorten the instructions in Settings/,
+  );
+  await assert.rejects(
+    run(BUDGET.requestBytes, instructions),
+    /^Error: Conversation and canvas context exceed the 128 KiB/,
+  );
+  assert.equal(sent, 1);
+});
+
 test("replies and proposals stay within what one finish request can save", async (t) => {
   // 6,000 CJK characters pass the character limit but not the 16 KiB frame.
   const long = t.mock.method(globalThis, "fetch", async () =>
