@@ -303,11 +303,20 @@ export async function runCanvasTurn(
             key === "image_url" ? { url: "" } : value,
           )
         : body;
-      if (new TextEncoder().encode(textBody).length > budget.requestBytes)
+      const over =
+        new TextEncoder().encode(textBody).length - budget.requestBytes;
+      if (over > 0) {
+        // Named only when the request would fit without them.
+        const instructions = new TextEncoder().encode(
+          JSON.stringify(deps.instructions?.trim() ?? ""),
+        ).length;
         throw new Exhausted(
           "requestBytes",
-          `Conversation and canvas context exceed the ${budget.requestBytes / 1024} KiB request budget. Select fewer objects or use a new canvas; nothing was truncated.`,
+          over < instructions
+            ? `Conversation, canvas context, and your custom instructions exceed the ${budget.requestBytes / 1024} KiB request budget. Shorten the instructions in Settings, select fewer objects, or use a new canvas; nothing was truncated.`
+            : `Conversation and canvas context exceed the ${budget.requestBytes / 1024} KiB request budget. Select fewer objects or use a new canvas; nothing was truncated.`,
         );
+      }
       if (new TextEncoder().encode(body).length > budget.totalRequestBytes)
         throw new Exhausted(
           "totalRequestBytes",
