@@ -1579,6 +1579,9 @@ test("custom instructions are saved for every provider and never cut", (t) => {
   assert.equal(saveCustomInstructions(`${longest}a`), "too-long");
   assert.equal(getCustomInstructions(), "Be brief.\n- Use lists");
   assert.equal(saveCustomInstructions(` ${longest} `), "saved");
+  assert.equal(saveCustomInstructions(`${longest}a`, "Before."), "too-long");
+  assert.equal(getCustomInstructions(), "Before.", "a refused edit is undone");
+  assert.equal(saveCustomInstructions(longest), "saved");
   assert.equal(getCustomInstructions(), longest);
   full = true;
   assert.equal(saveCustomInstructions("Other"), "unavailable");

@@ -11,16 +11,14 @@
   import Modal from "./Modal.svelte";
   import ToolsSettings from "./ToolsSettings.svelte";
   import CodingAgents from "./CodingAgents.svelte";
+  import { CustomInstructionsField } from "../custom-instructions.svelte";
   import type { SessionManager } from "../sessions";
   import {
     GENERATION_LIMITS,
-    MAX_CUSTOM_INSTRUCTIONS,
     PROVIDER_PRESETS,
-    getCustomInstructions,
     getProviderConfig,
     getProviderProfile,
     getCustomProvider,
-    saveCustomInstructions,
     saveGenerationSetting,
     saveImageInput,
     savePresetSetting,
@@ -378,25 +376,10 @@
     return `Not saved, so ${current} is still used. ${ask}`;
   }
 
-  let instructions = $state(getCustomInstructions());
-  let instructionsSave =
-    $state<ReturnType<typeof saveCustomInstructions>>("saved");
-  const maxInstructions = MAX_CUSTOM_INSTRUCTIONS.toLocaleString("en");
-  const instructionsCount = $derived(
-    `${instructions.trim().length.toLocaleString("en")} of ${maxInstructions} characters`,
-  );
-  const instructionsHint = $derived.by(() => {
-    if (instructionsSave === "too-long")
-      return `Too long, so this isn't saved and the last saved text is still used. Shorten it to ${maxInstructions} characters.`;
-    if (instructionsSave === "unavailable")
-      return "This couldn't be saved on this device, so the last saved text is still used.";
-    return "Sent with every message, whichever AI service you use. Short instructions work best, especially with small models. Leave empty for none.";
-  });
+  const instructions = new CustomInstructionsField();
 
   function onInstructionsInput(value: string) {
-    instructions = value;
-    instructionsSave = saveCustomInstructions(value);
-    if (instructionsSave === "saved") showSaved();
+    if (instructions.edit(value)) showSaved();
     else savedMessage = "";
   }
 
@@ -654,25 +637,26 @@
                 id="custom-instructions"
                 aria-labelledby="custom-instructions-label"
                 aria-describedby="custom-instructions-hint"
-                aria-invalid={instructionsSave !== "saved"}
+                aria-invalid={instructions.result !== "saved"}
                 rows="5"
-                value={instructions}
+                value={instructions.text}
                 placeholder="I design games. Keep answers short and use bullet points."
+                onfocus={() => instructions.startEdit()}
                 oninput={(event) =>
                   onInstructionsInput(event.currentTarget.value)}></textarea>
               <p
                 class="setting__hint"
-                class:setting__hint--warn={instructionsSave === "too-long"}
+                class:setting__hint--warn={instructions.result === "too-long"}
               >
-                {instructionsCount}
+                {instructions.count}
               </p>
               <p
                 id="custom-instructions-hint"
                 class="setting__hint"
-                class:setting__hint--warn={instructionsSave !== "saved"}
+                class:setting__hint--warn={instructions.result !== "saved"}
                 role="status"
               >
-                {instructionsHint}
+                {instructions.hint}
               </p>
             </div>
           </div>

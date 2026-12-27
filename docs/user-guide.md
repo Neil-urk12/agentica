@@ -176,12 +176,14 @@ answers short and use bullet points." It is saved on this device as you type and
 applies from your next message, in every canvas and with every provider. Clear
 the field to remove it.
 
-The text can have up to 4,000 characters; longer text is not saved, and the last
-saved text stays in use. It is sent with every request, so long instructions
-leave less of the model's context for the canvas, which matters most for small
-local models. It comes after Agentica's own rules and can't change them: the
-assistant still only proposes edits, within the same scope. How closely a model
-follows it depends on the model.
+The text can have up to 4,000 characters. Longer text is not saved, not even its
+first part: the instructions from before you started editing go back in use, and
+the field shows how they start. Shorten the text before you close Settings, or it
+is lost. The instructions are sent with every request, so long ones leave less of
+the model's context for the canvas, which matters most for small local models.
+They come after Agentica's own rules and can't change them: the assistant
+still only proposes edits, within the same scope. How closely a model follows
+them depends on the model.
 
 **Test connection** doesn't send the instructions, and coding agents in session
 tiles don't use them.
