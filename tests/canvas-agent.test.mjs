@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
 import { CanvasOperationSchema, MAX_FRAME_BYTES } from "@agentica/protocol";
 import {
@@ -14,6 +16,10 @@ import {
   runCanvasAgent,
 } from "../apps/desktop/src/lib/openrouter.ts";
 import { BUDGET } from "../apps/desktop/src/lib/canvas-harness.ts";
+import {
+  getCustomInstructions,
+  saveCustomInstructions,
+} from "../apps/desktop/src/lib/provider.ts";
 
 const id = (n) => `20000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const context = {
@@ -1119,6 +1125,107 @@ test("custom instructions follow the agent's rules in every request of a turn", 
     await runCanvasAgent(start(), { ...options(), instructions: blank });
     assert.equal(systems[0].content, systemPrompt(true));
   }
+});
+
+test("custom instructions are sent with canvas tools off and with MCP tools on", () => {
+  for (const [tools, external] of [
+    [false, false],
+    [true, true],
+  ]) {
+    const rules = systemPrompt(tools, external);
+    const content = systemPrompt(tools, external, "Answer in French.");
+    assert.ok(content.startsWith(rules));
+    assert.ok(content.endsWith("\n\nAnswer in French."));
+  }
+});
+
+test("a sent prompt carries the instructions saved in Settings", async (t) => {
+  const storage = new Map();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  let system;
+  t.mock.method(globalThis, "fetch", async (_url, request) => {
+    system = JSON.parse(request.body).messages[0].content;
+    return result("Fait.");
+  });
+  // The app's own send function, with everything around it stubbed.
+  const source = readFileSync(
+    new URL("../apps/desktop/src/App.svelte", import.meta.url),
+    "utf8",
+  ).match(
+    / {2}async function generateReply\([^)]*\) \{[\s\S]*?\n {2}\}\n/,
+  )?.[0];
+  assert.ok(source, "the send function exists");
+  const provider = {
+    kind: "custom",
+    baseUrl: "https://api.example.com/v1",
+    apiKey: "",
+    model: "local-model",
+    tools: false,
+    images: false,
+  };
+  const scope = {
+    generating: false,
+    activeTurn: null,
+    pendingReply: undefined,
+    editorState: {
+      document: { canvas: { id: id(90) }, nodes: [] },
+      workspace: { workspace: { id: id(91) } },
+    },
+    contextIds: [],
+    selectedFiles: [],
+    hasSelection: false,
+    promptError: "",
+    providerSource: "",
+    noticeSource: "",
+    conversationAbort: undefined,
+    toolsNotice: undefined,
+    contextUsage: undefined,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    connectionKey: "",
+    PROPOSAL_RESERVE: { width: 0, height: 0 },
+    imagePreflight: () => ({ problems: [], images: [] }),
+    getProviderConfig: () => provider,
+    validateProvider: (config) => config,
+    getCustomInstructions,
+    imageInputSupport: () => assert.fail("no images to check"),
+    canvasToolSupport: () => assert.fail("custom providers say so themselves"),
+    prepareImages: async () => [],
+    readCanvasFile: () => assert.fail("no files to read"),
+    usable: () => null,
+    areaCentre: () => assert.fail("no area"),
+    proposalAnchor: () => ({ x: 0, y: 0 }),
+    editor: {
+      startConversation: async () => {
+        // Changed after Send: this turn keeps what was saved before it.
+        saveCustomInstructions("Answer in German.");
+        return start();
+      },
+    },
+    runCanvasAgent,
+    saveReply: async () => {},
+  };
+  const generateReply = new Function(
+    ...Object.keys(scope),
+    `${stripTypeScriptTypes(source)}
+    return async (prompt) => ({ sent: await generateReply(prompt), promptError });`,
+  )(...Object.values(scope));
+  saveCustomInstructions("Answer in French.");
+  assert.deepEqual(await generateReply("Bonjour"), {
+    sent: true,
+    promptError: "",
+  });
+  assert.equal(system, systemPrompt(false, false, "Answer in French."));
 });
 
 test("textHeight gives headings and nested list items more room", () => {
