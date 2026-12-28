@@ -4077,7 +4077,7 @@ test("the undo shortcut reverses an accidental drag in the rendered app and save
   }
 });
 
-test("layout presets switch live without resetting work, sessions, or compact overlays", async () => {
+test("layout presets and canvas backgrounds switch live without resetting work, sessions, or compact overlays", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentica-layout-"));
   const project = join(root, "project");
   const bin = join(root, "bin");
@@ -4550,7 +4550,58 @@ test("layout presets switch live without resetting work, sessions, or compact ov
       true,
     );
 
-    // Choosing layouts never edited canvas geometry.
+    // Canvas backgrounds apply behind Settings at once and survive a reload.
+    const background = `(document.querySelector('.svelte-flow__background-pattern')?.tagName ?? 'none')`;
+    const nextBackground = async (choice, shape) => {
+      await run(
+        `document.querySelector('input[name="canvas-grid"]:checked').focus()`,
+      );
+      await press("ArrowDown", "ArrowDown", 40);
+      await waitFor(
+        browser,
+        `document.querySelector('input[name="canvas-grid"]:checked')?.value === '${choice}' && ${background} === '${shape}'`,
+        `the ${choice} background`,
+      );
+      assert.equal(
+        await run(`localStorage.getItem('agentica.canvasGrid')`),
+        choice,
+      );
+    };
+    assert.equal(await run(background), "circle");
+    await openSettings(`document.querySelector('[aria-label="Settings"]')`);
+    await nextBackground("lines", "path");
+    await closeSettings();
+
+    // Lines thin out with the zoom, so they never fill the canvas.
+    await waitFor(
+      browser,
+      `document.querySelector('[aria-label="Zoom out"]')?.disabled === false`,
+      "the zoom controls",
+    );
+    await run(`document.querySelector('[aria-label="Zoom out"]').click()`);
+    await waitFor(
+      browser,
+      `(() => {
+        const zoom = Number(/scale\\(([-\\d.]+)\\)/.exec(document.querySelector('.svelte-flow__viewport').style.transform)?.[1]);
+        const width = Number(document.querySelector('.svelte-flow__background-pattern').getAttribute('stroke-width'));
+        return zoom < 1 && Math.abs(width - zoom) < 0.001;
+      })()`,
+      "thinner grid lines when zoomed out",
+    );
+
+    await openCanvas();
+    await enterCanvas();
+    await waitFor(
+      browser,
+      `${background} === 'path'`,
+      "grid lines after a reload",
+    );
+    await openSettings(`document.querySelector('[aria-label="Settings"]')`);
+    await nextBackground("blank", "none");
+    await nextBackground("dots", "circle");
+    await closeSettings();
+
+    // Choosing layouts or backgrounds never edited canvas geometry.
     await editor.openWorkspace(workspaceId);
     await editor.openCanvas(canvasId);
     assert.deepEqual(geometry(), savedGeometry);
