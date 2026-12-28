@@ -12,6 +12,11 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Canvas background fixes (2026-12-28)
+
+- Fixed: grid lines get thinner as you zoom out. They stayed 1 px wide, so far
+  out they crowded together and tinted the whole canvas.
+
 ### Custom instructions (2026-12-25)
 
 - Added: Settings → AI assistant has a **Custom instructions** field for a role,

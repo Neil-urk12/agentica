@@ -3786,6 +3786,7 @@
                   : BackgroundVariant.Dots}
                 patternColor="var(--canvas-grid)"
                 gap={24}
+                lineWidth={Math.min(1, viewport.zoom)}
               />
             {/if}
             <ViewportSync />
