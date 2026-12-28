@@ -16,6 +16,8 @@ installers and publishes the release. Keep validation evidence in the
 
 - Fixed: grid lines get thinner as you zoom out. They stayed 1 px wide, so far
   out they crowded together and tinted the whole canvas.
+- Changed: the background names in Settings → Appearance match the Theme and
+  Layout choices.
 
 ### Custom instructions (2026-12-25)
 

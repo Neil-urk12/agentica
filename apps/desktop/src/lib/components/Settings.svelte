@@ -754,7 +754,7 @@
                     checked={canvasGrid === option.id}
                     onchange={() => chooseGrid(option.id)}
                   />
-                  <span>{option.label}</span>
+                  <span><strong>{option.label}</strong></span>
                 </label>
               {/each}
             </div>
