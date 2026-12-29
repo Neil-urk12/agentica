@@ -58,8 +58,10 @@ the bar shows how many there are. Then:
 Search ignores case and looks in note source text, shape labels, file names and
 the text extracted from files, preview addresses, project and session names, and
 what a session's terminal holds, up to its scrollback limit. It doesn't look in
-chat messages, in changes under review, or at words inside images. New terminal
-output is included the next time you type or move to another match.
+chat messages, in changes under review, or at words inside images. In a program
+that takes over the whole terminal, such as some coding agents, it finds only
+what is on screen now, not what scrolled away. New terminal output is included
+the next time you type or move to another match.
 
 Searching never changes the selection, so the next prompt still sends what you
 picked. While a text field or terminal has focus, the shortcut is left to the
