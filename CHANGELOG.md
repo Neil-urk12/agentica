@@ -12,6 +12,14 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Keyboard shortcuts cheat sheet (2026-12-29)
+
+- Added: a list of every canvas shortcut, grouped by what it does. Press **?**
+  or **Ctrl+/** (**⌘/** on macOS) on a canvas, or use the keyboard button at the
+  end of the navigation bar (#30). It shows the keys for your platform.
+- Like the other canvas shortcuts, it doesn't open while you type in a text
+  field or terminal, or over another dialog.
+
 ### Canvas background fixes (2026-12-28)
 
 - Fixed: grid lines get thinner as you zoom out. They stayed 1 px wide, so far

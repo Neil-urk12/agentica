@@ -1,5 +1,6 @@
 <script lang="ts">
   import { LIMITS } from "@agentica/protocol";
+  import { cheatSheetShortcutLabel } from "../shortcuts";
   import Icon from "./Icon.svelte";
 
   interface Props {
@@ -15,6 +16,7 @@
     onReset: () => void;
     onFit: () => void;
     onFocus: () => void;
+    onShortcuts: () => void;
   }
   let {
     zoom,
@@ -29,6 +31,7 @@
     onReset,
     onFit,
     onFocus,
+    onShortcuts,
   }: Props = $props();
   const percent = $derived(Math.round(zoom * 100));
   const undoKeys = $derived(apple ? "⌘Z" : "Ctrl+Z");
@@ -92,11 +95,20 @@
     onclick={onFit}><Icon name="fit_screen" size={18} /></button
   >
   <button
-    class="canvas-nav__btn"
+    class="canvas-nav__btn canvas-nav__btn--group-end"
     type="button"
     title={canFocus ? "Focus selection" : "Select an object to focus it"}
     aria-label="Focus selection"
     disabled={disabled || !canFocus}
     onclick={onFocus}><Icon name="center_focus_strong" size={18} /></button
+  >
+  <button
+    class="canvas-nav__btn"
+    type="button"
+    title={`Keyboard shortcuts (? or ${cheatSheetShortcutLabel(apple)})`}
+    aria-label="Keyboard shortcuts"
+    aria-haspopup="dialog"
+    aria-keyshortcuts={apple ? "Meta+/" : "Control+/"}
+    onclick={onShortcuts}><Icon name="keyboard" size={18} /></button
   >
 </div>

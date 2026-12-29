@@ -101,6 +101,8 @@
     type Viewport,
   } from "./lib/canvas-view";
   import CanvasToolbar from "./lib/components/CanvasToolbar.svelte";
+  import ShortcutsDialog from "./lib/components/ShortcutsDialog.svelte";
+  import { isCheatSheetShortcut } from "./lib/shortcuts";
   import DrawingNode from "./lib/components/DrawingNode.svelte";
   import FileNode from "./lib/components/FileNode.svelte";
   import WebPreviewNode from "./lib/components/WebPreviewNode.svelte";
@@ -355,6 +357,7 @@
   );
   // true opens settings without a section (narrow windows show the category list).
   let settingsOpen = $state<boolean | SettingsSection>(false);
+  let shortcutsOpen = $state(false);
   let themeChoice = $state<ThemeChoice>(readThemeChoice());
   // Tracked so a System choice follows the OS while the app is open.
   let systemDark = $state(systemPrefersDark());
@@ -2904,6 +2907,7 @@
   function onKeydown(event: KeyboardEvent) {
     const dialogOpen =
       settingsOpen ||
+      shortcutsOpen ||
       reader ||
       projectDialog ||
       removal ||
@@ -2925,6 +2929,19 @@
       if (target?.closest("[data-terminal]") || isTyping(event.target)) return;
       event.preventDefault();
       queueOpen = !queueOpen;
+      return;
+    }
+    // Like the queue shortcut, this one works from tile controls too.
+    if (
+      !dialogOpen &&
+      stage === "editor" &&
+      editorState.document &&
+      isCheatSheetShortcut(event, apple) &&
+      !target?.closest("[data-terminal]") &&
+      !isTyping(event.target)
+    ) {
+      event.preventDefault();
+      shortcutsOpen = true;
       return;
     }
     if (
@@ -3946,6 +3963,7 @@
             onReset={() => zoomBy(1 / viewport.zoom)}
             onFit={fitCanvas}
             onFocus={focusSelection}
+            onShortcuts={() => (shortcutsOpen = true)}
           />
         {/if}
 
@@ -4221,6 +4239,10 @@
         : undefined}
       onClose={() => (reader = null)}
     />
+  {/if}
+
+  {#if shortcutsOpen}
+    <ShortcutsDialog {apple} onClose={() => (shortcutsOpen = false)} />
   {/if}
 
   {#if settingsOpen}
