@@ -79,6 +79,27 @@ The canvas SHALL open a dialog listing the shortcuts it handles when the user pr
 - **WHEN** the user types `?` in a note, the prompt, or a terminal
 - **THEN** the character is entered and no dialog opens
 
+### Requirement: Canvas search and type filter
+
+The canvas SHALL open a search bar when the user presses Ctrl+F (Cmd+F on Apple platforms) or activates a labeled button. The shortcut SHALL do nothing while a text field or terminal has focus or a dialog is open. Typing SHALL immediately match, without regard to case, note text, shape labels, file names and extracted text, web preview addresses, project and session names, and terminal contents, optionally limited to one type of object. Matches SHALL be highlighted, other objects SHALL fade without being hidden or moved, and the bar SHALL announce the number of matches and the current position. Searching SHALL NOT change the selection, objects, or undo history.
+
+#### Scenario: Step through matches
+
+- **WHEN** the user presses Enter or Shift+Enter in the search field
+- **THEN** the view moves smoothly, or at once under reduced motion, until the next or previous match is centered or fitted within the unobscured canvas region
+- **AND** a match in a collapsed project expands that project
+
+#### Scenario: Filter by type
+
+- **WHEN** the user chooses a type
+- **THEN** only objects of that type match, and with no search text every object of that type does
+
+#### Scenario: Close search
+
+- **WHEN** the user presses Escape in the search bar or on the canvas
+- **THEN** the bar closes, all highlights clear, and focus returns to the canvas
+- **AND** the selection is kept
+
 ### Requirement: Concise and accurate prompt context
 
 The composer SHALL summarize whether the next request includes selected objects or the current canvas and whether recent conversation is included. An accessible disclosure SHALL identify the configured provider and describe the actual transmitted context. This information SHALL remain available while the user writes a prompt and SHALL NOT imply that a display-only scope control changes the request payload.

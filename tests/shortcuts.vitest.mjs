@@ -7,6 +7,7 @@ import {
   getZoomShortcutFactor,
   isZoomResetShortcut,
 } from "../apps/desktop/src/lib/canvas-view.ts";
+import { isSearchShortcut } from "../apps/desktop/src/lib/canvas-search.ts";
 import CanvasNavigation from "../apps/desktop/src/lib/components/CanvasNavigation.svelte";
 import ShortcutsDialog from "../apps/desktop/src/lib/components/ShortcutsDialog.svelte";
 import { isQueueShortcut } from "../apps/desktop/src/lib/session-attention.ts";
@@ -74,6 +75,7 @@ function appHandler(apple, overrides = {}) {
     creatingPreview: false,
     deleteConfirm: null,
     queueOpen: false,
+    searchOpen: false,
     stage: "editor",
     editorState: { document: {}, busy: false },
     sessionTileCount: 1,
@@ -84,6 +86,8 @@ function appHandler(apple, overrides = {}) {
     editor: { undo: record("undo"), redo: record("redo") },
     backToWorkspaces: record("workspaces"),
     clearSelection: record("clear"),
+    openSearch: record("search"),
+    closeSearch: record("close search"),
     zoomBy: record("zoom"),
     groupSelection: record("group"),
     ungroupSelection: record("ungroup"),
@@ -94,6 +98,7 @@ function appHandler(apple, overrides = {}) {
     TOOL_KEYS,
     isCheatSheetShortcut,
     isQueueShortcut,
+    isSearchShortcut,
     isZoomResetShortcut,
     getZoomShortcutFactor,
     ...overrides,
@@ -146,6 +151,33 @@ test("the canvas opens the cheat sheet, but not over a dialog, a text field or a
   }
 });
 
+test("Ctrl+F or Cmd+F searches the canvas, but leaves text fields and terminals their own find", () => {
+  const inside = (...selectors) => ({
+    closest: (query) => (selectors.some((s) => query.includes(s)) ? {} : null),
+  });
+  for (const { apple, mod } of platforms) {
+    for (const [overrides, target, opens] of [
+      [{}, {}, true],
+      [{}, inside("[data-terminal-controls]"), true],
+      // From the search field itself, it selects the text again.
+      [{}, { typing: true, ...inside(".canvas-search") }, true],
+      [{}, { typing: true }, false],
+      [{}, inside("[data-terminal]"), false],
+      [{ settingsOpen: true }, {}, false],
+      [{ stage: "canvas" }, {}, false],
+      [{ editorState: { document: null, busy: false } }, {}, false],
+    ]) {
+      const app = appHandler(apple, overrides);
+      const { calls, prevented } = app.press(key("f", mod), target);
+      assert.deepEqual(calls, opens ? ["search"] : []);
+      assert.equal(prevented, opens);
+    }
+    // Escape closes search first; the selection outlives it.
+    const open = appHandler(apple, { searchOpen: true });
+    assert.deepEqual(open.press(key("Escape")).calls, ["close search"]);
+  }
+});
+
 test("the app handles the canvas shortcuts the cheat sheet lists", () => {
   const modifiers = {
     "⌘": "metaKey",
@@ -166,6 +198,7 @@ test("the app handles the canvas shortcuts the cheat sheet lists", () => {
       ["Canvas navigation", "Zoom in", "zoom 1.25"],
       ["Canvas navigation", "Zoom out", "zoom 0.8"],
       ["Canvas navigation", "Reset zoom to 100%", "zoom 0.5"],
+      ["Canvas navigation", "Search the canvas", "search"],
       ["Editing", "Undo", "undo"],
       ["Editing", "Redo", "redo"],
       ["Editing", "Clear the selection", "clear"],

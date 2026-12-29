@@ -682,3 +682,30 @@ test("agent labels count each preset per project before filtering paste readines
     ["Claude Code 1"],
   );
 });
+
+test("terminal output reads as text, with wrapped rows joined into their line", async (t) => {
+  const statuses = [status(1)];
+  const { manager } = setup(t, statuses);
+  // No terminal yet, or no such tile.
+  assert.equal(manager.output(owner(1)), "");
+  await manager.reconcile(workspaceId, document(statuses));
+  const rows = [
+    { text: "$ npm test   ", isWrapped: false },
+    { text: "a long line ", isWrapped: false },
+    { text: "goes on   ", isWrapped: true },
+    { text: "", isWrapped: false },
+  ];
+  const [entry] = manager.entries.values();
+  entry.terminal.buffer = {
+    active: {
+      length: rows.length,
+      getLine: (row) =>
+        rows[row] && {
+          isWrapped: rows[row].isWrapped,
+          translateToString: (trim) =>
+            trim ? rows[row].text.trimEnd() : rows[row].text,
+        },
+    },
+  };
+  assert.equal(manager.output(owner(1)), "$ npm test\na long line goes on\n\n");
+});

@@ -580,6 +580,19 @@ export class SessionManager {
     if (entry?.connected) entry.terminal?.focus();
   }
 
+  /** What a tile's terminal holds now, scrollback included, as plain text. */
+  output(owner: SessionOwner) {
+    const buffer = this.entries.get(key(owner))?.terminal?.buffer.active;
+    let text = "";
+    for (let row = 0; buffer && row < buffer.length; row += 1) {
+      // A long line wraps over several rows; only its last one is trimmed.
+      const wraps = !!buffer.getLine(row + 1)?.isWrapped;
+      text += buffer.getLine(row)?.translateToString(!wraps) ?? "";
+      if (!wraps) text += "\n";
+    }
+    return text;
+  }
+
   /** Running, attached CLI-agent sessions in one project, in tile order. */
   pasteTargets(workspaceId: string, canvasId: string, projectId: string) {
     const entries = [...this.entries.values()].filter(
