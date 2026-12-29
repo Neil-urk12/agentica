@@ -130,6 +130,11 @@ The canvas top bar SHALL present saving as one control that shows the current st
 - **WHEN** a save fails and the edits remain unsaved
 - **THEN** the control reads "Retry save" in an error style and activating it retries the save
 
+#### Scenario: Edit after another action failed
+
+- **WHEN** an action other than saving has failed with nothing unsaved and the user then changes the canvas
+- **THEN** the earlier failure is cleared and the change saves automatically
+
 ### Requirement: Canvas picker is a full page
 
 After the user opens a workspace, the canvas picker SHALL fill the window as a page with the same top bar and main column layout as the workspace home, not as a dialog over a backdrop. The page SHALL show, in order: a heading naming the workspace, one create row with a canvas title field and a create button, and the workspace's saved canvases as tiles. Each tile SHALL show the canvas title, open the canvas when activated, and keep a delete action in its own tile area that never overlaps the title. Delete SHALL keep its inline confirmation and accessible names. When the workspace has no canvases, the page SHALL show an empty-state message in place of the tiles. Settings SHALL remain reachable from the top bar.

@@ -779,6 +779,69 @@ test("a rejected project folder does not block a corrected retry", async (t) => 
   );
 });
 
+test("edits save by themselves after another action failed", async (t) => {
+  const edits = {
+    move: (editor) => editor.placeNode(nodeId, { x: 500 }),
+    text: (editor) => editor.editText(artifactId, "Edited"),
+    view: (editor) => editor.setViewport({ x: 80, y: -40, zoom: 2 }),
+  };
+  for (const [name, edit] of Object.entries(edits)) {
+    const saved = deferred();
+    const { editor, disk } = await projectSetup(t, async (method) => {
+      if (method === "project.open")
+        throw new Error("This directory is unavailable.");
+      if (method === "canvas.save" || method === "artifact.saveText")
+        saved.resolve();
+    });
+    await editor.openProject("/missing");
+    assert.match(editor.state.error, /unavailable/, name);
+    edit(editor);
+    assert.equal(editor.state.dirty, true, name);
+    assert.equal(editor.state.error, "", name);
+    await Promise.race([
+      saved.promise,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`${name} never saved`)), 2000),
+      ),
+    ]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(editor.state.dirty, false, name);
+    if (name === "move") assert.equal(disk.nodes[0].x, 500);
+    if (name === "text") assert.equal(disk.artifacts[0].text, "Edited");
+    if (name === "view") assert.equal(disk.canvas.viewport.zoom, 2);
+  }
+});
+
+test("a failed save still waits for a retry, also when edits follow it or a failed action precedes it", async (t) => {
+  let refused = 0;
+  const { editor, disk, calls } = await projectSetup(t, async (method) => {
+    if (method === "project.open")
+      throw new Error("This directory is unavailable.");
+    if (method === "canvas.save" && refused === 0) {
+      refused += 1;
+      throw new Error("CONFLICT: The canvas changed since it was loaded.");
+    }
+  });
+  const saves = () => calls.filter((call) => call.method === "canvas.save");
+  await editor.openProject("/missing");
+  editor.placeNode(nodeId, { x: 100 });
+  await editor.save();
+  assert.match(editor.state.error, /CONFLICT/);
+  editor.placeNode(nodeId, { x: 200 });
+  editor.editText(artifactId, "Later");
+  // Longer than the autosave delay.
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.match(editor.state.error, /CONFLICT/);
+  assert.equal(editor.state.dirty, true);
+  assert.equal(saves().length, 1);
+  assert.equal(disk.nodes[0].x, 10);
+  assert.equal(disk.artifacts[0].text, "Original");
+  await editor.retrySave();
+  assert.equal(editor.state.dirty, false);
+  assert.equal(disk.nodes[0].x, 200);
+  assert.equal(disk.artifacts[0].text, "Later");
+});
+
 test("project layout keeps duplicate roots independent and children relative across save and reopen", async (t) => {
   const { editor, disk, calls } = await projectSetup(t);
   const [first, second] = disk.projectGroups;

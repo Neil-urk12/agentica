@@ -33,6 +33,14 @@ installers and publishes the release. Keep validation evidence in the
   canvas data. Coding agents in session tiles don't get them.
 - Editing them doesn't clear or stop a connection test, which doesn't use them.
 
+### Saving after a failed action (2026-12-29)
+
+- Fixed: moving, editing, or panning saves by itself again after another action
+  failed, such as opening a project folder that doesn't exist. Those changes
+  waited for **Retry save**, and objects could move only once until then. The
+  old error message goes away with the first change.
+- A save that fails still waits for **Retry save**.
+
 ### Canvas backgrounds (2026-12-25)
 
 - Choose dots, grid lines, or a blank canvas in Settings → Appearance. The
