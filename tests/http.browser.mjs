@@ -4208,6 +4208,7 @@ test("the undo shortcut reverses an accidental drag, and the cheat sheet lists i
 });
 
 test("canvas search finds, steps through, and filters objects without changing the canvas", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentica-search-"));
   const backend = await startBackend();
   key = backend.connectionKey;
   let browser;
@@ -4272,6 +4273,15 @@ test("canvas search finds, steps through, and filters objects without changing t
           },
         ],
       },
+    });
+    const { projectId } = await rpc("project.open", {
+      ...reference,
+      expectedRevision: (await rpc("canvas.open", reference)).canvas.revision,
+      path: root,
+      x: 1200,
+      y: 200,
+      width: 600,
+      height: 300,
     });
     const objects = async () => {
       const saved = await rpc("canvas.open", reference);
@@ -4456,6 +4466,27 @@ test("canvas search finds, steps through, and filters objects without changing t
       await run(`document.querySelector('[aria-label="Undo"]').disabled`),
       true,
     );
+
+    // With search open, Escape closes a project's menu first, then search.
+    await run(`document.querySelector('[aria-label="Search canvas"]').click()`);
+    await waitFor(
+      browser,
+      `document.activeElement === document.querySelector('.canvas-search input')`,
+      "the reopened search field",
+    );
+    await type("login");
+    await result("2 matches");
+    await run(
+      `document.querySelector('${selector(projectId)} [aria-label^="More actions"]').click()`,
+    );
+    await waitFor(
+      browser,
+      `document.activeElement?.getAttribute('role') === 'menuitem'`,
+      "the project menu",
+    );
+    await press("Escape", "Escape", 27);
+    assert.equal(await run(`!!document.querySelector('[role="menu"]')`), false);
+    assert.equal((await shown()).result, "2 matches");
   } catch (error) {
     if (browser)
       error.message += `\nRendered state: ${await evaluate(browser, "JSON.stringify({text:document.body.innerText.slice(-1000)})")}`;
@@ -4463,6 +4494,7 @@ test("canvas search finds, steps through, and filters objects without changing t
   } finally {
     await browser?.close();
     await stopBackend(backend.child);
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
