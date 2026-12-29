@@ -4390,6 +4390,7 @@ test("canvas search finds, steps through, and filters objects without changing t
     await result("2 of 2");
     await centred(far);
     assert.equal((await shown()).current, far);
+    assert.deepEqual((await shown()).selected, [near]);
     await press("Enter", "Enter", 13, 8);
     await result("1 of 2");
     await centred(near);
