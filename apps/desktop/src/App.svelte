@@ -88,6 +88,7 @@
     fitTextField,
     fitTextHeight,
     fitViewport,
+    glideView,
     overlayInsets,
     proposedContent,
     sessionProposal,
@@ -103,6 +104,15 @@
   import CanvasToolbar from "./lib/components/CanvasToolbar.svelte";
   import ShortcutsDialog from "./lib/components/ShortcutsDialog.svelte";
   import { isCheatSheetShortcut } from "./lib/shortcuts";
+  import CanvasSearch from "./lib/components/CanvasSearch.svelte";
+  import {
+    findMatches,
+    isSearchShortcut,
+    searchItems,
+    searchShortcutLabel,
+    stepMatch,
+    type SearchType,
+  } from "./lib/canvas-search";
   import DrawingNode from "./lib/components/DrawingNode.svelte";
   import FileNode from "./lib/components/FileNode.svelte";
   import WebPreviewNode from "./lib/components/WebPreviewNode.svelte";
@@ -562,6 +572,82 @@
   $effect(() => {
     void queueCanvas;
     queueOpen = false;
+  });
+  // Canvas search only looks: it never changes the selection, which decides
+  // what the next prompt sends, or the document.
+  let searchOpen = $state(false);
+  let searchQuery = $state("");
+  let searchType = $state<SearchType>("all");
+  /** The match the view was last moved to. */
+  let searchCurrent = $state("");
+  let searchBar: CanvasSearch | undefined = $state();
+  // These keep their identity while only the view changes, so panning and
+  // zooming don't search again.
+  const placedNodes = $derived(editorState.document?.nodes);
+  const placedArtifacts = $derived(editorState.document?.artifacts);
+  const placedProjects = $derived(editorState.document?.projectGroups);
+  const placedTiles = $derived(editorState.document?.sessionTiles);
+  const tileIds = $derived(placedTiles?.map((tile) => tile.id).join() ?? "");
+  /** Steps read the terminals again, so output since the last key is found. */
+  let searchReads = $state(0);
+  /** Name and terminal text of each tile, read only while searching for text. */
+  const tileTexts = $derived.by(() => {
+    void searchReads;
+    void sessionRevision;
+    const reading = searchOpen && !!searchQuery.trim() && !!tileIds;
+    return new Map(
+      untrack(() => (reading ? (placedTiles ?? []) : [])).map((tile) => [
+        tile.id,
+        tile.kind === "changes"
+          ? ["Changes"]
+          : [sessions.name(tile), sessions.output(agentOwner(tile.id))],
+      ]),
+    );
+  });
+  const searchMatches = $derived(
+    searchOpen &&
+      placedNodes &&
+      placedArtifacts &&
+      placedProjects &&
+      placedTiles
+      ? findMatches(
+          searchItems(
+            {
+              nodes: placedNodes,
+              artifacts: placedArtifacts,
+              projectGroups: placedProjects,
+              sessionTiles: placedTiles,
+            },
+            (tile) => tileTexts.get(tile.id) ?? [],
+          ),
+          searchQuery,
+          searchType,
+        )
+      : [],
+  );
+  /** Class of each object the search keeps in full view; the rest fade. */
+  const searchClasses = $derived.by(() => {
+    const classes = new Map<string, string>();
+    // A project stays readable around its matching tiles, shown or collapsed.
+    for (const tile of placedTiles ?? [])
+      if (searchMatches.includes(tile.id))
+        classes.set(tile.projectId, "search-kept");
+    for (const id of searchMatches)
+      classes.set(
+        id,
+        id === searchCurrent
+          ? "search-match search-match--current"
+          : "search-match",
+      );
+    return classes;
+  });
+  // A search belongs to one open canvas.
+  $effect(() => {
+    void queueCanvas;
+    untrack(() => {
+      stopGlide();
+      resetSearch();
+    });
   });
   let settingsButton: HTMLButtonElement | undefined = $state();
   /** Terminal and agent tiles; Changes tiles never raise attention. */
@@ -1428,7 +1514,7 @@
     if (!rect.width || !rect.height) return undefined;
     const obstacles = [
       ...canvasEl.querySelectorAll<HTMLElement>(
-        ".canvas-dock > *, .canvas-nav, .canvas__nodes, .canvas__side",
+        ".canvas-dock > *, .canvas-nav, .canvas__nodes, .canvas__side, .canvas-search",
       ),
       ...document.querySelectorAll<HTMLElement>(".sidebar, .chat"),
     ].map((element) => element.getBoundingClientRect());
@@ -1440,9 +1526,40 @@
 
   /** Navigation changes only the viewport; object geometry is never written. */
   function setView(next: Viewport) {
+    stopGlide();
+    applyView(next);
+  }
+
+  function applyView(next: Viewport) {
     if (!editorState.document) return;
     viewport = next;
     editor.setViewport(next);
+  }
+
+  const GLIDE_MS = 250;
+  let glideFrame = 0;
+
+  function stopGlide() {
+    cancelAnimationFrame(glideFrame);
+  }
+
+  /** Move the view smoothly, one step per frame like a pan by hand. */
+  function glideTo(target: Viewport) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches)
+      return setView(target);
+    stopGlide();
+    const from = viewport;
+    const start = performance.now();
+    const step = (now: number) => {
+      const progress = (now - start) / GLIDE_MS;
+      // The editor drops view changes while it is busy, so the glide waits.
+      if (!editorState.busy) {
+        applyView(glideView(from, target, progress));
+        if (progress >= 1) return;
+      }
+      glideFrame = requestAnimationFrame(step);
+    };
+    glideFrame = requestAnimationFrame(step);
   }
 
   function zoomBy(factor: number) {
@@ -1474,7 +1591,11 @@
     if (selectedId) focusObject(selectedId);
   }
 
-  function focusObject(id: string, maxZoom = Math.max(1, viewport.zoom)) {
+  function focusObject(
+    id: string,
+    maxZoom = Math.max(1, viewport.zoom),
+    show = setView,
+  ) {
     const area = usable();
     const node = nodes.find((n) => n.id === id);
     if (!area || !node) return;
@@ -1482,7 +1603,7 @@
       ? nodes.find((n) => n.id === node.parentId)
       : undefined;
     const target = node.hidden && parent ? parent : node;
-    setView(
+    show(
       fitViewport(
         {
           x:
@@ -1500,15 +1621,67 @@
     );
   }
 
-  /** Node-list selection: reveal the node without moving keyboard focus. */
-  async function revealObject(id: string) {
+  /** Expand the project around a tile, so the tile can be shown. */
+  async function expandAround(id: string) {
     const tile = editorState.document?.sessionTiles.find((t) => t.id === id);
     if (tile && expandedGroups[tile.projectId] !== true) {
       expandedGroups = { ...expandedGroups, [tile.projectId]: true };
       await tick();
     }
+  }
+
+  /** Node-list selection: reveal the node without moving keyboard focus. */
+  async function revealObject(id: string) {
+    await expandAround(id);
     selectObject(id);
     focusObject(id, viewport.zoom);
+  }
+
+  async function openSearch() {
+    // Compact windows show one overlay at a time; an open one covers the bar.
+    if (compactWidth()) chatOpen = drawerOpen = inspectorOpen = false;
+    searchOpen = true;
+    await tick();
+    searchBar?.focus();
+  }
+
+  function resetSearch() {
+    searchOpen = false;
+    searchQuery = "";
+    searchType = "all";
+    searchCurrent = "";
+  }
+
+  /** The canvas takes focus back; an object could pull the view to itself. */
+  function closeSearch() {
+    resetSearch();
+    canvasEl?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Escape closes search from the bar or the canvas, before a focused object
+   * would take it to drop its selection. An open list, a note being edited, and
+   * a terminal keep their own Escape.
+   */
+  function escapeSearch(event: KeyboardEvent) {
+    if (!searchOpen || event.key !== "Escape" || event.isComposing) return;
+    const target = event.target as HTMLElement;
+    if (
+      target.closest('[role="listbox"]') ||
+      (isTyping(target) && !target.closest(".canvas-search"))
+    )
+      return;
+    event.stopPropagation();
+    closeSearch();
+  }
+
+  async function stepSearch(direction: 1 | -1) {
+    searchReads += 1;
+    const id = stepMatch(searchMatches, searchCurrent, direction);
+    if (!id) return;
+    searchCurrent = id;
+    await expandAround(id);
+    focusObject(id, undefined, glideTo);
   }
 
   async function showChanges() {
@@ -2311,15 +2484,16 @@
   });
 
   // The canvas highlight follows the app's selection, wherever it changed:
-  // the node list or a click on the canvas itself.
+  // the node list or a click on the canvas itself. Search matches add theirs.
   $effect(() => {
     const id = selectedId;
+    const found = searchClasses;
     const next = nodes.map((node) => {
-      if (node.id === id)
-        return node.class === SELECTED_CLASS
-          ? node
-          : { ...node, class: SELECTED_CLASS };
-      return node.class ? { ...node, class: "" } : node;
+      const shown = [
+        ...(node.id === id ? [SELECTED_CLASS] : []),
+        ...(found.has(node.id) ? [found.get(node.id)] : []),
+      ].join(" ");
+      return (node.class ?? "") === shown ? node : { ...node, class: shown };
     });
     if (next.some((node, index) => node !== nodes[index])) nodes = next;
   });
@@ -2952,6 +3126,19 @@
       shortcutsOpen = true;
       return;
     }
+    // In a text field or terminal the browser or program keeps its own find.
+    if (
+      !dialogOpen &&
+      stage === "editor" &&
+      editorState.document &&
+      isSearchShortcut(event, apple) &&
+      !target?.closest("[data-terminal]") &&
+      (!isTyping(event.target) || target?.closest(".canvas-search"))
+    ) {
+      event.preventDefault();
+      void openSearch();
+      return;
+    }
     if (
       dialogOpen ||
       target?.closest("[data-terminal],[data-terminal-controls]")
@@ -2959,7 +3146,10 @@
       return;
     if (event.key === "Escape") {
       if (stage === "canvas") void backToWorkspaces();
-      else if (stage === "editor" && !isTyping(event.target)) clearSelection();
+      else if (stage === "editor" && !isTyping(event.target)) {
+        if (searchOpen) closeSearch();
+        else clearSelection();
+      }
       return;
     }
     // Ctrl/Cmd+Z undoes canvas edits; text fields keep their own undo.
@@ -3096,6 +3286,7 @@
     }, 5000);
     return () => {
       alive = false;
+      stopGlide();
       conversationAbort?.abort();
       clearInterval(heartbeat);
       unlisten?.();
@@ -3713,8 +3904,14 @@
       <main
         class="canvas"
         class:canvas--pan={tool === "pan"}
+        class:canvas--searching={searchMatches.length > 0}
+        style:--zoom={searchMatches.length ? viewport.zoom : undefined}
         aria-label="Canvas workspace"
+        tabindex="-1"
         bind:this={canvasEl}
+        onkeydowncapture={escapeSearch}
+        onpointerdowncapture={stopGlide}
+        onwheelcapture={stopGlide}
         ondragover={dragFilesOver}
         ondragleave={leaveFileDrag}
         ondrop={dropFiles}
@@ -3844,6 +4041,18 @@
           {/if}
           <div class="canvas__side">
             <button
+              class="icon-btn"
+              class:icon-btn--active={searchOpen}
+              type="button"
+              title={`Search canvas (${searchShortcutLabel(apple)})`}
+              aria-label="Search canvas"
+              aria-keyshortcuts={apple ? "Meta+F" : "Control+F"}
+              aria-expanded={searchOpen}
+              onclick={() => (searchOpen ? closeSearch() : void openSearch())}
+            >
+              <Icon name="search" size={20} />
+            </button>
+            <button
               class="icon-btn canvas__chat"
               class:icon-btn--active={chatOpen}
               type="button"
@@ -3871,6 +4080,17 @@
               {/if}
             </button>
           </div>
+          {#if searchOpen}
+            <CanvasSearch
+              bind:this={searchBar}
+              bind:query={searchQuery}
+              bind:type={searchType}
+              count={searchMatches.length}
+              position={searchMatches.indexOf(searchCurrent) + 1}
+              onStep={(direction) => void stepSearch(direction)}
+              onClose={closeSearch}
+            />
+          {/if}
         {/if}
 
         {#if isDrawingTool}

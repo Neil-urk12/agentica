@@ -12,6 +12,18 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Canvas search (2026-12-29)
+
+- Added: search a canvas with **Ctrl+F** (**⌘F** on macOS) or the search button
+  next to the chat button (#31). Matches get a ring and everything else fades;
+  **Enter** and **Shift+Enter** move the view from match to match.
+- It looks in notes, shape labels, file names and extracted file text, preview
+  addresses, project names, and what session terminals show, scrollback
+  included. A type filter narrows it to one kind of object, or lists that kind
+  when the field is empty.
+- Searching changes only the view. The selection, and so what the next prompt
+  sends, stays as it was, and there is nothing to undo.
+
 ### MCP server crash messages (2026-12-29)
 
 - Fixed: when an MCP server crashes, Settings shows the server's own last

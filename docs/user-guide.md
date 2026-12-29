@@ -40,6 +40,30 @@ for your platform. Escape or the close button closes the list. The shortcut does
 nothing while a text field or terminal has focus or another dialog is open; the
 button always works.
 
+### Searching the canvas
+
+Press **Ctrl+F** (**⌘F** on macOS) on a canvas, or select the search button next
+to the chat button, and type. Matching objects get a ring and the rest fade, and
+the bar shows how many there are. Then:
+
+- **Enter** and **Shift+Enter**, or the arrow buttons, move the view to the next
+  or previous match. It zooms to at most 100%, or keeps your zoom if you are
+  closer, like **Focus selection**. A match inside a collapsed project opens the
+  project.
+- **All types** narrows the search to notes, drawings, files, web previews,
+  projects, or sessions. With no text, it shows every object of that type.
+- **Escape** closes search and brings everything back.
+
+Search ignores case and looks in note source text, shape labels, file names and
+the text extracted from files, preview addresses, project and session names, and
+what a session's terminal holds, up to its scrollback limit. It doesn't look in
+chat messages, in changes under review, or at words inside images. New terminal
+output is included the next time you type or move to another match.
+
+Searching never changes the selection, so the next prompt still sends what you
+picked. While a text field or terminal has focus, the shortcut is left to the
+browser or program.
+
 ### Canvas background
 
 Under **Settings → Appearance → Canvas Background**, choose **Dots** (the

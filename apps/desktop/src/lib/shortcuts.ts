@@ -45,7 +45,7 @@ export const cheatSheetShortcutLabel = (apple: boolean) =>
 
 /**
  * Every shortcut the canvas handles, for the cheat sheet. The handlers live in
- * App.svelte, TextNode, Composer, ChangesView, sessions.ts and Svelte Flow; add
+ * App.svelte, TextNode, CanvasSearch, Composer, ChangesView, sessions.ts and Svelte Flow; add
  * a shortcut here when you add one there.
  */
 export function shortcutSections(apple: boolean): ShortcutSection[] {
@@ -70,6 +70,12 @@ export function shortcutSections(apple: boolean): ShortcutSection[] {
         { label: "Zoom out", keys: [mod("-")] },
         { label: "Reset zoom to 100%", keys: [mod("0")] },
         { label: "Zoom at the pointer", keys: [mod("Scroll")] },
+        { label: "Search the canvas", keys: [mod("F")] },
+        {
+          label: "Next or previous match",
+          note: "In the search bar",
+          keys: [["Enter"], [shift, "Enter"]],
+        },
       ],
     },
     {

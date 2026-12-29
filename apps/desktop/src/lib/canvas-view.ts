@@ -227,6 +227,26 @@ export function fitViewport(
   return { x: x - target.x * zoom, y: y - target.y * zoom, zoom };
 }
 
+/**
+ * The view part-way to another, easing in and out. Position and zoom move in
+ * step, so every object crosses the screen in a straight line.
+ */
+export function glideView(
+  from: Viewport,
+  to: Viewport,
+  progress: number,
+): Viewport {
+  if (progress >= 1) return to;
+  const t = Math.max(0, progress);
+  const eased = t * t * (3 - 2 * t);
+  const between = (a: number, b: number) => a + (b - a) * eased;
+  return {
+    x: between(from.x, to.x),
+    y: between(from.y, to.y),
+    zoom: between(from.zoom, to.zoom),
+  };
+}
+
 export const ZOOM_IN_FACTOR = 1.25;
 export const ZOOM_OUT_FACTOR = 0.8;
 
