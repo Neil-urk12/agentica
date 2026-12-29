@@ -4128,6 +4128,22 @@ test("the undo shortcut reverses an accidental drag, and the cheat sheet lists i
     await waitFor(browser, closed, "the cheat sheet closed by button");
     assert.equal(await focused(), "Keyboard shortcuts");
 
+    // In the smallest desktop window the bar still clears the panel toggles.
+    const resize = (width, height) =>
+      browser.send(
+        "Emulation.setDeviceMetricsOverride",
+        { width, height, deviceScaleFactor: 1, mobile: false },
+        browser.sessionId,
+      );
+    await resize(640, 480);
+    await waitFor(
+      browser,
+      `document.querySelector('.canvas-nav').getBoundingClientRect().top >= document.querySelector('.canvas__nodes').getBoundingClientRect().bottom`,
+      "the navigation bar below the panel toggles",
+      3000,
+    );
+    await resize(1600, 1000);
+
     // Typing a question mark in a note is only text.
     await evaluate(
       browser,

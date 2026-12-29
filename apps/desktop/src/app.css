@@ -3350,6 +3350,13 @@ span.card-more {
   font-variant-numeric: tabular-nums;
 }
 
+/* Keeps the bar below the panel toggles in the smallest window. */
+@media (max-height: 540px) {
+  .canvas-nav__btn {
+    height: 1.875rem;
+  }
+}
+
 /* ----------------------------------------------- keyboard shortcuts dialog */
 
 .shortcuts {
