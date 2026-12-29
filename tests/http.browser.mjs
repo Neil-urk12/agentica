@@ -4207,6 +4207,264 @@ test("the undo shortcut reverses an accidental drag, and the cheat sheet lists i
   }
 });
 
+test("canvas search finds, steps through, and filters objects without changing the canvas", async () => {
+  const backend = await startBackend();
+  key = backend.connectionKey;
+  let browser;
+  const rpc = async (method, params) => {
+    const reply = await send(port, {
+      body: JSON.stringify({
+        protocolVersion: 1,
+        id: crypto.randomUUID(),
+        method,
+        params,
+      }),
+    });
+    assert.equal(reply.status, 200);
+    const response = RuntimeResponseSchema.parse(JSON.parse(reply.text));
+    assert.equal(response.error, undefined, JSON.stringify(response));
+    return ResultSchemas[method].parse(response.result);
+  };
+  try {
+    const { workspace } = await rpc("workspace.create", {
+      name: "Search work",
+    });
+    const { canvas } = await rpc("canvas.create", {
+      workspaceId: workspace.id,
+      title: "Search canvas",
+    });
+    const reference = { workspaceId: workspace.id, canvasId: canvas.id };
+    const place = async (method, params) =>
+      (
+        await rpc(method, {
+          ...reference,
+          expectedRevision: (await rpc("canvas.open", reference)).canvas
+            .revision,
+          width: 240,
+          height: 120,
+          ...params,
+        })
+      ).node.id;
+    const near = await place("node.createText", {
+      x: 120,
+      y: 200,
+      text: "Fix the login flow",
+    });
+    const other = await place("node.createText", {
+      x: 420,
+      y: 200,
+      text: "Release notes",
+    });
+    // Far outside the first view.
+    const far = await place("node.createDrawing", {
+      x: 3000,
+      y: 2400,
+      drawing: {
+        shapes: [
+          {
+            kind: "rectangle",
+            x: 0,
+            y: 0,
+            width: 240,
+            height: 120,
+            color: "#22c55e",
+            label: "Login service",
+          },
+        ],
+      },
+    });
+    const objects = async () => {
+      const saved = await rpc("canvas.open", reference);
+      return { nodes: saved.nodes, artifacts: saved.artifacts };
+    };
+    const before = await objects();
+
+    browser = await launchBrowser();
+    const run = (script) => evaluate(browser, script);
+    await browser.send(
+      "Page.navigate",
+      { url: `http://127.0.0.1:${port}/` },
+      browser.sessionId,
+    );
+    await waitFor(
+      browser,
+      `!!document.querySelector('#connection-key')`,
+      "the connection form",
+    );
+    await run(
+      `(() => { const input = document.querySelector('#connection-key'); input.value = ${JSON.stringify(key)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+    );
+    await clickAt(
+      browser,
+      await boxOf(browser, ".connbar button[type='submit']"),
+    );
+    await waitFor(
+      browser,
+      `!!document.querySelector('.home__ready')`,
+      "the connected status",
+    );
+    for (const label of ["Search work", "Search canvas"]) {
+      const card = `[...document.querySelectorAll('.tiles .tile__open, .cards .card')].find((item) => item.querySelector('.tile__name, strong')?.textContent === ${JSON.stringify(label)})`;
+      await waitFor(
+        browser,
+        `${card} && !(${card}).disabled`,
+        `the ${label} card`,
+      );
+      await clickAt(
+        browser,
+        await boxByText(browser, ".tiles .tile__open, .cards .card", label),
+      );
+    }
+    const selector = (id) => `.svelte-flow__node[data-id="${id}"]`;
+    await waitFor(
+      browser,
+      `document.querySelector(${JSON.stringify(selector(near))})?.getBoundingClientRect().height > 0`,
+      "the notes",
+    );
+    await clickAt(browser, await boxOf(browser, selector(near)));
+
+    const press = async (key, code, keyCode, modifiers = 0) => {
+      for (const type of ["keyDown", "keyUp"])
+        await browser.send(
+          "Input.dispatchKeyEvent",
+          { type, key, code, windowsVirtualKeyCode: keyCode, modifiers },
+          browser.sessionId,
+        );
+    };
+    const type = (text) =>
+      browser.send("Input.insertText", { text }, browser.sessionId);
+    const shown = () =>
+      run(`(() => ({
+        result: document.querySelector('.canvas-search [role="status"]')?.textContent ?? null,
+        matches: [...document.querySelectorAll('.search-match')].map((node) => node.dataset.id),
+        current: document.querySelector('.search-match--current')?.dataset.id ?? null,
+        selected: [...document.querySelectorAll('.svelte-flow__node.selected')].map((node) => node.dataset.id),
+      }))()`);
+    const result = (text) =>
+      waitFor(
+        browser,
+        `document.querySelector('.canvas-search [role="status"]')?.textContent === ${JSON.stringify(text)}`,
+        `the search result ${text}`,
+        3000,
+      );
+    const centred = (id) =>
+      waitFor(
+        browser,
+        `(() => {
+          const canvas = document.querySelector('main.canvas').getBoundingClientRect();
+          const node = document.querySelector(${JSON.stringify(selector(id))}).getBoundingClientRect();
+          return Math.abs(node.left + node.width / 2 - canvas.left - canvas.width / 2) < 40 &&
+            node.top > document.querySelector('.canvas-search').getBoundingClientRect().bottom &&
+            node.bottom < document.querySelector('.canvas-dock').getBoundingClientRect().top;
+        })()`,
+        "the match in the middle of the free canvas",
+        3000,
+      );
+
+    // The shortcut opens the bar with the caret in it; typing matches at once.
+    await press("f", "KeyF", 70, PRIMARY_MODIFIER);
+    await waitFor(
+      browser,
+      `document.activeElement === document.querySelector('.canvas-search input')`,
+      "the focused search field",
+    );
+    await type("LOGIN");
+    await result("2 matches");
+    assert.deepEqual(await shown(), {
+      result: "2 matches",
+      matches: [near, far],
+      current: null,
+      selected: [near],
+    });
+    await waitFor(
+      browser,
+      `getComputedStyle(document.querySelector(${JSON.stringify(selector(other))})).opacity < 0.5`,
+      "the other note faded",
+    );
+
+    // Enter and Shift+Enter move the view, never the selection.
+    await press("Enter", "Enter", 13);
+    await result("1 of 2");
+    await centred(near);
+    await press("Enter", "Enter", 13);
+    await result("2 of 2");
+    await centred(far);
+    assert.equal((await shown()).current, far);
+    await press("Enter", "Enter", 13, 8);
+    await result("1 of 2");
+    await centred(near);
+    assert.deepEqual((await shown()).selected, [near]);
+
+    // The type filter, chosen from the list, narrows the same search.
+    await clickAt(
+      browser,
+      await boxOf(browser, ".canvas-search .select__trigger"),
+    );
+    await waitFor(
+      browser,
+      `document.activeElement?.getAttribute('role') === 'listbox'`,
+      "the type list",
+    );
+    // Escape belongs to the open list first.
+    await press("Escape", "Escape", 27);
+    assert.equal((await shown()).result, "1 of 2");
+    await clickAt(
+      browser,
+      await boxOf(browser, ".canvas-search .select__trigger"),
+    );
+    await clickAt(
+      browser,
+      await boxOf(
+        browser,
+        '.canvas-search [role="option"][data-value="drawing"]',
+      ),
+    );
+    await result("1 match");
+    assert.deepEqual((await shown()).matches, [far]);
+
+    // Escape closes search, keeps the selection, and gives the canvas focus.
+    await press("Escape", "Escape", 27);
+    assert.deepEqual(await shown(), {
+      result: null,
+      matches: [],
+      current: null,
+      selected: [near],
+    });
+    assert.equal(
+      await run(
+        `document.activeElement === document.querySelector('main.canvas')`,
+      ),
+      true,
+    );
+    await press("Escape", "Escape", 27);
+    assert.deepEqual((await shown()).selected, []);
+
+    // The prompt keeps Ctrl/Cmd+F for itself.
+    await run(`document.querySelector('.chat textarea').focus()`);
+    await press("f", "KeyF", 70, PRIMARY_MODIFIER);
+    assert.equal((await shown()).result, null);
+
+    // Only the view was saved, and nothing can be undone.
+    await waitFor(
+      browser,
+      `document.querySelector('.save-status').textContent.trim() === 'Saved'`,
+      "the saved view",
+    );
+    assert.deepEqual(await objects(), before);
+    assert.equal(
+      await run(`document.querySelector('[aria-label="Undo"]').disabled`),
+      true,
+    );
+  } catch (error) {
+    if (browser)
+      error.message += `\nRendered state: ${await evaluate(browser, "JSON.stringify({text:document.body.innerText.slice(-1000)})")}`;
+    throw error;
+  } finally {
+    await browser?.close();
+    await stopBackend(backend.child);
+  }
+});
+
 test("layout presets and canvas backgrounds switch live without resetting work, sessions, or compact overlays", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentica-layout-"));
   const project = join(root, "project");
