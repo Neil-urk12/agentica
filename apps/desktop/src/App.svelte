@@ -1543,16 +1543,18 @@
     cancelAnimationFrame(glideFrame);
   }
 
-  /** Move the view smoothly, one step per frame like a pan by hand. */
+  /**
+   * Move the view smoothly, one step per frame like a pan by hand, or in a
+   * single step under reduced motion.
+   */
   function glideTo(target: Viewport) {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches)
-      return setView(target);
+    const jump = matchMedia("(prefers-reduced-motion: reduce)").matches;
     stopGlide();
     const from = viewport;
     const start = performance.now();
     const step = (now: number) => {
-      const progress = (now - start) / GLIDE_MS;
-      // The editor drops view changes while it is busy, so the glide waits.
+      const progress = jump ? 1 : (now - start) / GLIDE_MS;
+      // The editor drops view changes while it is busy, so the move waits.
       if (!editorState.busy) {
         applyView(glideView(from, target, progress));
         if (progress >= 1) return;

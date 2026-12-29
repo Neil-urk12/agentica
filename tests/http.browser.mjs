@@ -4487,6 +4487,41 @@ test("canvas search finds, steps through, and filters objects without changing t
     await press("Escape", "Escape", 27);
     assert.equal(await run(`!!document.querySelector('[role="menu"]')`), false);
     assert.equal((await shown()).result, "2 matches");
+
+    // Under reduced motion a step also waits for a busy editor, which would
+    // drop the new view.
+    await browser.send(
+      "Emulation.setEmulatedMedia",
+      { features: [{ name: "prefers-reduced-motion", value: "reduce" }] },
+      browser.sessionId,
+    );
+    await run(`document.querySelector('.canvas-search input').focus()`);
+    await press("Enter", "Enter", 13);
+    await centred(near);
+    await run(`(() => {
+      const realFetch = window.fetch.bind(window);
+      const held = new Promise((release) => (window.releaseNote = release));
+      window.fetch = async (url, options) => {
+        if (String(options?.body).includes('"node.createText"')) await held;
+        return realFetch(url, options);
+      };
+      document.activeElement.blur();
+    })()`);
+    await press("t", "KeyT", 84);
+    // The canvas ignores the click while it saves the view or checks its
+    // connection, so repeat it until the note is on its way.
+    const busy = `document.querySelector('.canvas-nav [aria-label="Zoom in"]').disabled`;
+    for (let tries = 0; tries < 50 && !(await run(busy)); tries += 1) {
+      await clickAt(browser, { x: 300, y: 750 });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(await run(busy), true, "the note is being created");
+    await run(`document.querySelector('.canvas-search input').focus()`);
+    await press("Enter", "Enter", 13);
+    await result("2 of 2");
+    await run(`window.releaseNote()`);
+    await waitFor(browser, `!${busy}`, "the created note");
+    await centred(far);
   } catch (error) {
     if (browser)
       error.message += `\nRendered state: ${await evaluate(browser, "JSON.stringify({text:document.body.innerText.slice(-1000)})")}`;
