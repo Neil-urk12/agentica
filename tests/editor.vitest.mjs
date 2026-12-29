@@ -812,6 +812,91 @@ test("edits save by themselves after another action failed", async (t) => {
   }
 });
 
+test("every way to change the canvas works after another action failed", async (t) => {
+  const other = "00000000-0000-4000-8000-000000000013";
+  const file = {
+    name: "notes.txt",
+    mime: "text/plain",
+    size: 2,
+    text: "hi",
+    textStatus: "ready",
+    bytes: new Uint8Array([104, 105]),
+  };
+  const box = { x: 0, y: 0, width: 50, height: 50 };
+  const drawing = {
+    shapes: [{ kind: "path", points: [[0, 0]], color: "#7b7bf0", width: 4 }],
+  };
+  const actions = {
+    "add a note": [(e) => e.addText({ x: 0, y: 0 }), "node.createText"],
+    draw: [(e) => e.addDrawing(box, drawing), "node.createDrawing"],
+    "add a file": [(e) => e.addFile(file), "file.finish"],
+    "delete one": [(e) => e.deleteNode(nodeId), "node.delete"],
+    "delete several": [
+      (e) => e.deleteNodes([nodeId, other]),
+      "node.deleteMany",
+    ],
+    connect: [(e) => e.createEdge(nodeId, other), "edge.create"],
+    style: [
+      (e) => e.setTextStyle(artifactId, { color: "red" }),
+      "artifact.saveTextStyle",
+    ],
+  };
+  for (const [name, [act, method]] of Object.entries(actions)) {
+    const { editor, disk, calls } = await setup(t, async (called) => {
+      if (called === "project.open")
+        throw new Error("This directory is unavailable.");
+    });
+    disk.nodes.push({ ...disk.nodes[0], id: other, x: 400 });
+    await editor.openCanvas(canvasId);
+    await editor.openProject("/missing");
+    assert.match(editor.state.error, /unavailable/, name);
+    await act(editor);
+    assert.equal(calls.filter((c) => c.method === method).length, 1, name);
+    assert.equal(editor.state.error, "", name);
+    assert.equal(editor.state.dirty, false, name);
+  }
+});
+
+test("a failed save holds every other change back until it is retried", async (t) => {
+  let fail = true;
+  const { editor, calls } = await setup(t, async (method) => {
+    if (method === "canvas.save" && fail) throw new Error("Connection lost");
+  });
+  editor.placeNode(nodeId, { x: 100 });
+  await editor.save();
+  assert.match(editor.state.error, /Connection lost/);
+  const before = calls.length;
+  await editor.addText({ x: 0, y: 0 });
+  await editor.deleteNode(nodeId);
+  await editor.setTextStyle(artifactId, { color: "red" });
+  assert.equal(calls.length, before);
+  assert.match(editor.state.error, /Connection lost/);
+  fail = false;
+  await editor.retrySave();
+  assert.ok(await editor.addText({ x: 0, y: 0 }));
+});
+
+test("a style never overwrites a canvas that changed in another window", async (t) => {
+  const { editor, disk, calls } = await setup(t, async (method) => {
+    if (method === "node.createText")
+      throw Object.assign(new Error("The canvas changed."), {
+        code: "CONFLICT",
+      });
+  });
+  await editor.addText({ x: 0, y: 0 });
+  assert.match(editor.state.error, /changed/);
+  disk.artifacts[0].style = { color: "blue" };
+  assert.equal(
+    await editor.setTextStyle(artifactId, { weight: "bold" }),
+    false,
+  );
+  assert.ok(!calls.some((call) => call.method === "artifact.saveTextStyle"));
+  assert.match(editor.state.error, /changed/);
+  await editor.reloadConversation();
+  assert.equal(await editor.setTextStyle(artifactId, { weight: "bold" }), true);
+  assert.deepEqual(disk.artifacts[0].style, { color: "blue", weight: "bold" });
+});
+
 test("a failed save still waits for a retry, also when edits follow it or a failed action precedes it", async (t) => {
   let refused = 0;
   const { editor, disk, calls } = await projectSetup(t, async (method) => {

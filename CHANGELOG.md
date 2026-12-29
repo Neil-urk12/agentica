@@ -39,7 +39,9 @@ installers and publishes the release. Keep validation evidence in the
   failed, such as opening a project folder that doesn't exist. Those changes
   waited for **Retry save**, and objects could move only once until then. The
   old error message goes away with the first change.
-- A save that fails still waits for **Retry save**.
+- Fixed: adding notes, drawings, and files, deleting, connecting, and styling
+  text work again after another action failed. They did nothing and said nothing.
+- A save that fails still waits for **Retry save** before anything else changes.
 
 ### Canvas backgrounds (2026-12-25)
 
