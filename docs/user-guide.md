@@ -32,6 +32,14 @@ that field's own undo. Creating, deleting, connecting, applied proposals, and
 panning or zooming are not undoable. History belongs to the open canvas and is
 cleared when you leave it; a step for an object deleted since is skipped.
 
+### Keyboard shortcuts
+
+Press **?** or **Ctrl+/** (**⌘/** on macOS) on a canvas, or select the keyboard
+button at the bottom of the navigation bar, to see every shortcut with the keys
+for your platform. Escape or the close button closes the list. The shortcut does
+nothing while a text field or terminal has focus or another dialog is open; the
+button always works.
+
 ### Canvas background
 
 Under **Settings → Appearance → Canvas Background**, choose **Dots** (the

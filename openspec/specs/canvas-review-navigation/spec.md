@@ -64,6 +64,21 @@ The canvas SHALL provide labeled, keyboard-operable zoom controls, a current zoo
 - **THEN** each control has an accessible name and visible focus
 - **AND** the user can change zoom and focus the selected object without dragging
 
+### Requirement: Keyboard shortcuts cheat sheet
+
+The canvas SHALL open a dialog listing the shortcuts it handles when the user presses `?` or Ctrl+/ (Cmd+/ on Apple platforms), or activates a labeled button in canvas navigation. The shortcuts SHALL do nothing while a text field or terminal has focus or another dialog is open. The list SHALL show the modifier keys of the user's platform and SHALL NOT list a shortcut the app does not handle. The dialog SHALL keep focus inside while open, SHALL be scrollable from the keyboard, SHALL close with Escape or its close button, and SHALL then return focus to where it was.
+
+#### Scenario: Open from the canvas
+
+- **WHEN** the user presses `?` with a canvas object focused
+- **THEN** the cheat sheet opens with focus on its close button
+- **AND** closing it with Escape returns focus to the object and keeps the selection
+
+#### Scenario: Question mark in text
+
+- **WHEN** the user types `?` in a note, the prompt, or a terminal
+- **THEN** the character is entered and no dialog opens
+
 ### Requirement: Concise and accurate prompt context
 
 The composer SHALL summarize whether the next request includes selected objects or the current canvas and whether recent conversation is included. An accessible disclosure SHALL identify the configured provider and describe the actual transmitted context. This information SHALL remain available while the user writes a prompt and SHALL NOT imply that a display-only scope control changes the request payload.
