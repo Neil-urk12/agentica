@@ -4588,6 +4588,12 @@ test("layout presets and canvas backgrounds switch live without resetting work, 
       })()`,
       "thinner grid lines when zoomed out",
     );
+    // An unsaved zoom would make the reload ask before leaving, and hang.
+    await waitFor(
+      browser,
+      `document.querySelector('.save-status')?.textContent.trim() === 'Saved'`,
+      "the saved zoom",
+    );
 
     await openCanvas();
     await enterCanvas();
