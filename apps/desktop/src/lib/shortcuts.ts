@@ -61,7 +61,11 @@ export function shortcutSections(apple: boolean): ShortcutSection[] {
     {
       title: "Canvas navigation",
       shortcuts: [
-        { label: "Pan", keys: [["Space", "Drag"], ["Scroll"]] },
+        {
+          label: "Pan",
+          note: "Not with a drawing tool",
+          keys: [["Space", "Drag"], ["Scroll"]],
+        },
         { label: "Zoom in", keys: [mod("+")] },
         { label: "Zoom out", keys: [mod("-")] },
         { label: "Reset zoom to 100%", keys: [mod("0")] },

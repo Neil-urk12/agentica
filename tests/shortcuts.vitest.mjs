@@ -210,6 +210,11 @@ test("the cheat sheet shows the platform's own modifier keys", () => {
   assert.ok(!keysShown(mac).includes("Ctrl"));
   assert.ok(keysShown(other).includes("Ctrl"));
   assert.ok(!keysShown(other).some((shown) => "⌘⇧⌃".includes(shown)));
+  // Drawing tools take the drag and the wheel, so panning says so.
+  assert.match(
+    other.replace(/<!--.*?-->/g, ""),
+    /Pan ?<small[^>]*>Not with a drawing tool</,
+  );
   // Symbols are named for screen readers.
   assert.match(
     mac,
