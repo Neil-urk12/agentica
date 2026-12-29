@@ -581,6 +581,12 @@
   const connected = $derived(status === "connected");
   const working = $derived(editorState.busy || editorState.saving || busy);
   const canEdit = $derived(connected && !working && !editorState.dirty);
+  // Moves only change the local draft, and autosave keeps edits made while it
+  // runs. Waiting for each save, or for a connection check, would drop most
+  // repeats of a held arrow key. A failed save must be recovered first.
+  const canMove = $derived(
+    connected && !editorState.busy && !(editorState.dirty && editorState.error),
+  );
   const workspaceName = $derived(
     editorState.workspace?.workspace.name ?? "Workspace",
   );
@@ -3736,7 +3742,7 @@
             deleteKey={null}
             nodesConnectable={tool === "arrow" && canEdit}
             elementsSelectable={tool === "select" || tool === "eraser"}
-            nodesDraggable={canEdit && tool === "select"}
+            nodesDraggable={canMove && tool === "select"}
             selectionOnDrag={tool === "select" && !editorState.busy}
             selectionMode={SelectionMode.Full}
             panOnDrag={editorState.busy
