@@ -74,8 +74,6 @@ fn fake_server() {
                     eprintln!("fake server crashing");
                     if let Ok(secret) = std::env::var("SECRET_TOKEN") {
                         eprintln!("Config error: {secret}");
-                        // Let the diagnostics reader consume the complete oversized line.
-                        std::thread::sleep(std::time::Duration::from_millis(50));
                     }
                     std::process::exit(1)
                 }

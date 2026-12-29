@@ -40,6 +40,11 @@ client, only their names.
 - **WHEN** an enabled server exits or fails the handshake
 - **THEN** its status is `error` with the tail of its stderr, and it is not restarted until the user refreshes it
 
+#### Scenario: Server writes an error just before it exits
+
+- **WHEN** a server writes to stderr and exits during a request
+- **THEN** its error includes that text, and a child process holding stderr open delays the error by one second at most
+
 ### Requirement: Only read-only tools can be enabled, one tool at a time
 
 Every discovered tool SHALL be disabled by default. The runtime SHALL accept enabling a tool only
