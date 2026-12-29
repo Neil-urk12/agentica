@@ -19,6 +19,14 @@ installers and publishes the release. Keep validation evidence in the
 - Changed: the background names in Settings → Appearance match the Theme and
   Layout choices.
 
+### Moving objects with the arrow keys (2026-12-29)
+
+- Fixed: holding an arrow key moves the selection on every repeat. Objects were
+  locked from the first step until it was saved, so most repeats were lost, and
+  also for a moment during each connection check. A second drag right after the
+  first no longer has to wait either.
+- Moves still stop when a save fails, until it is retried.
+
 ### Custom instructions (2026-12-25)
 
 - Added: Settings → AI assistant has a **Custom instructions** field for a role,

@@ -2099,6 +2099,40 @@ test("box selection groups, moves, ungroups, and deletes canvas objects", async 
       "the saved ungroup",
     );
 
+    // A held arrow key moves the whole selection on every repeat, also while
+    // the first steps are still saving, and undoes as one step.
+    const beforeHold = await stored();
+    await evaluate(
+      browser,
+      `document.querySelector('.svelte-flow__node[data-id="${first}"] .card-body').focus()`,
+    );
+    const arrow = {
+      key: "ArrowRight",
+      code: "ArrowRight",
+      windowsVirtualKeyCode: 39,
+    };
+    for (let repeat = 0; repeat < 30; repeat += 1) {
+      await browser.send(
+        "Input.dispatchKeyEvent",
+        { type: "keyDown", autoRepeat: repeat > 0, ...arrow },
+        browser.sessionId,
+      );
+      // Longer than the autosave delay, so later repeats land during a save.
+      await delay(repeat % 10 === 9 ? 420 : 20);
+    }
+    await browser.send(
+      "Input.dispatchKeyEvent",
+      { type: "keyUp", ...arrow },
+      browser.sessionId,
+    );
+    const shifted = (nodes, by) =>
+      [first, second].every(
+        (id) => nodes.get(id).x === beforeHold.get(id).x + by,
+      );
+    await eventually((nodes) => shifted(nodes, 150), "all 30 arrow steps");
+    await press("z", "KeyZ", 90, PRIMARY_MODIFIER);
+    await eventually((nodes) => shifted(nodes, 0), "the undone arrow steps");
+
     // A key pressed on a focused button never deletes the selection. The key
     // goes straight to the focused button: press() blurs first, which would
     // retarget the event to the canvas body and legitimately delete.
