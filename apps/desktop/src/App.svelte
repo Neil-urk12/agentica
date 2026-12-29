@@ -1660,14 +1660,16 @@
 
   /**
    * Escape closes search from the bar or the canvas, before a focused object
-   * would take it to drop its selection. An open list, a note being edited, and
-   * a terminal keep their own Escape.
+   * would take it to drop its selection. An open list or menu, a note being
+   * edited, and a terminal keep their own Escape.
    */
   function escapeSearch(event: KeyboardEvent) {
     if (!searchOpen || event.key !== "Escape" || event.isComposing) return;
     const target = event.target as HTMLElement;
     if (
-      target.closest('[role="listbox"]') ||
+      target.closest(
+        '[role="listbox"], [role="menu"], [aria-haspopup="menu"][aria-expanded="true"]',
+      ) ||
       (isTyping(target) && !target.closest(".canvas-search"))
     )
       return;

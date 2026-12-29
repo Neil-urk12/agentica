@@ -99,6 +99,7 @@ The canvas SHALL open a search bar when the user presses Ctrl+F (Cmd+F on Apple 
 - **WHEN** the user presses Escape in the search bar or on the canvas
 - **THEN** the bar closes, all highlights clear, and focus returns to the canvas
 - **AND** the selection is kept
+- **AND** an open list or project menu that has focus closes first, leaving search open
 
 ### Requirement: Concise and accurate prompt context
 
