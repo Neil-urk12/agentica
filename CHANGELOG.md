@@ -12,6 +12,11 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### MCP server crash messages (2026-12-29)
+
+- Fixed: when an MCP server crashes, Settings shows the server's own last
+  error output. It could be missing, leaving only "The server exited."
+
 ### Keyboard shortcuts cheat sheet (2026-12-29)
 
 - Added: a list of every canvas shortcut, grouped by what it does. Press **?**

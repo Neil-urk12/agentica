@@ -47,6 +47,8 @@ pub(crate) const RESULT_CAP: usize = 32 * 1024;
 const STDERR_CAP: usize = 4 * 1024;
 const TRUNCATED: &str = "\n[Result truncated.]";
 const IO_POLL: Duration = Duration::from_millis(25);
+/// How long an exited server's stderr may take to end; a child it left behind can hold it open.
+const STDERR_GRACE: Duration = Duration::from_secs(1);
 const SERVER_ERROR: &str = "The MCP server failed. See Settings for details.";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -103,6 +105,8 @@ struct Client {
     lines: mpsc::Receiver<Value>,
     next_id: u64,
     stderr: Arc<Mutex<Vec<u8>>>,
+    /// Disconnects once the server's stderr has been read to its end.
+    stderr_end: mpsc::Receiver<()>,
     stop: Arc<AtomicU64>,
     generation: u64,
 }
@@ -240,7 +244,9 @@ impl Client {
         });
         let ring = Arc::new(Mutex::new(Vec::new()));
         let sink = ring.clone();
+        let (stderr_open, stderr_end) = mpsc::channel::<()>();
         thread::spawn(move || {
+            let _stderr_open = stderr_open;
             let mut chunk = [0u8; 1024];
             while let Ok(n) = stderr.read(&mut chunk) {
                 if n == 0 {
@@ -260,12 +266,18 @@ impl Client {
             lines,
             next_id: 0,
             stderr: ring,
+            stderr_end,
             stop,
             generation,
         })
     }
 
-    fn stderr_tail(&self, launch: &Launch) -> String {
+    fn stderr_tail(&self, launch: &Launch, fail: &Fail) -> String {
+        // Stdout and stderr are read by separate threads, so an exit can be noticed before
+        // the server's last words are read. Only an exited server's stderr is about to end.
+        if matches!(fail, Fail::Exited) {
+            let _ = self.wait(&self.stderr_end, Instant::now() + STDERR_GRACE);
+        }
         let buffer = lock(&self.stderr);
         let mut text = String::from_utf8_lossy(&buffer).into_owned();
         if buffer.len() == STDERR_CAP {
@@ -556,7 +568,7 @@ impl McpService {
                 SERVER_ERROR.to_owned()
             })?;
         if let Err(fail) = client.handshake() {
-            let tail = client.stderr_tail(launch);
+            let tail = client.stderr_tail(launch, &fail);
             Self::fail(server, launch, fail.message(), tail);
             return Err(SERVER_ERROR.to_owned());
         }
@@ -580,7 +592,7 @@ impl McpService {
                 Ok(tools)
             }
             Err(fail) => {
-                let tail = client.stderr_tail(launch);
+                let tail = client.stderr_tail(launch, &fail);
                 Self::fail(&server, launch, fail.message(), tail);
                 Err(SERVER_ERROR.to_owned())
             }
@@ -656,7 +668,7 @@ impl McpService {
                     launch,
                     "stopped",
                     Fail::Timeout.message(),
-                    client.stderr_tail(launch),
+                    client.stderr_tail(launch, &Fail::Timeout),
                 );
                 // A timed-out write may still be in progress. Kill before reusing the pipe.
                 *slot = None;
@@ -674,7 +686,7 @@ impl McpService {
                 }
             }
             Err(Fail::Exited) => {
-                let tail = client.stderr_tail(launch);
+                let tail = client.stderr_tail(launch, &Fail::Exited);
                 *slot = None;
                 Self::fail(&server, launch, Fail::Exited.message(), tail);
                 Outcome {
@@ -913,6 +925,30 @@ mod tests {
         let mut client = Client::spawn(&launch("true", &[]), Arc::default(), 0).unwrap();
         let outcome = client.request("tools/list", json!({}), Duration::from_secs(5));
         assert!(matches!(outcome, Err(Fail::Exited)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_exited_servers_last_words_are_kept() {
+        // Closing stdout ends the request before the last stderr line is written.
+        let service = McpService::new();
+        let script = "exec 1>&-; sleep 0.1; echo 'config is missing' >&2";
+        assert!(service.start(&launch("sh", &["-c", script])).is_err());
+        let state = lock(&service.server("s").state).clone();
+        assert_eq!(state.status, "error");
+        assert_eq!(state.error, "The server exited.\nconfig is missing");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_holding_stderr_open_does_not_hold_up_the_error() {
+        let service = McpService::new();
+        let script = "sleep 30 >/dev/null & echo 'config is missing' >&2";
+        let started = Instant::now();
+        assert!(service.start(&launch("sh", &["-c", script])).is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let state = lock(&service.server("s").state).clone();
+        assert_eq!(state.error, "The server exited.\nconfig is missing");
     }
 
     #[test]
