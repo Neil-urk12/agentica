@@ -198,6 +198,8 @@ export class Editor {
   private mutations: Promise<void> = Promise.resolve();
   private savingTask: Promise<void> | null = null;
   private disposed = false;
+  /** The backend refused a change made on an older canvas; a reload clears it. */
+  private outdated = false;
   /** A newly opened canvas shows its most recently used chat. */
   private pickLatest = true;
   private undoStack: HistoryEntry[] = [];
@@ -588,7 +590,18 @@ export class Editor {
     if (!this.disposed) this.changed(this.state);
   }
 
+  /**
+   * Edits that could not be saved must be recovered before anything else
+   * changes. An error with nothing unsaved is from an earlier action and must
+   * not hold up the next one.
+   */
+  private get saveFailed() {
+    return this.state.dirty && !!this.state.error;
+  }
+
   private fail(error: unknown) {
+    if ((error as { code?: string } | null)?.code === "CONFLICT")
+      this.outdated = true;
     this.publish({
       error:
         typeof error === "string"
@@ -621,6 +634,7 @@ export class Editor {
     );
     this.attemptedArtifacts.clear();
     this.attemptedDrawing = null;
+    this.outdated = false;
     this.savedLayout = JSON.stringify(this.layout(document));
     this.savedProjectMetadata = this.projectMetadata(document);
     this.attemptedLayout = "";
@@ -674,13 +688,7 @@ export class Editor {
       const workspaceId = this.state.workspace?.workspace.id;
       // A failed save must be recovered first; an earlier rejected mutation
       // (for example an invalid folder path) must not block a corrected retry.
-      if (
-        !document ||
-        !workspaceId ||
-        (this.state.dirty && this.state.error) ||
-        this.disposed
-      )
-        return;
+      if (!document || !workspaceId || this.saveFailed || this.disposed) return;
       await this.mutation(async () => {
         result = await run({
           workspaceId,
@@ -1014,7 +1022,7 @@ export class Editor {
   async addDrawings(segments: DrawingSegment[]) {
     await this.enqueue(async () => {
       await this.settleSave();
-      if (this.state.error || this.disposed) return;
+      if (this.saveFailed || this.disposed) return;
       const document = this.state.document!;
       const workspaceId = this.state.workspace!.workspace.id;
       const additions = segments
@@ -1038,6 +1046,7 @@ export class Editor {
       // Show every stroke at once. If creating one fails, the draft stays in the
       // document as a recoverable edit and `save` retries only the missing ones.
       this.publish({
+        error: "",
         document: {
           ...document,
           // canvas.open always reports `task`; match it so reloads compare equal.
@@ -1135,7 +1144,7 @@ export class Editor {
   ) {
     await this.enqueue(async () => {
       await this.settleSave();
-      if (this.state.error || this.disposed) return;
+      if (this.saveFailed || this.disposed) return;
       await this.mutation(async () => {
         const document = this.state.document;
         const workspaceId = this.state.workspace?.workspace.id;
@@ -1202,7 +1211,7 @@ export class Editor {
   async deleteNode(nodeId: string) {
     await this.enqueue(async () => {
       await this.settleSave();
-      if (this.state.error || this.disposed) return;
+      if (this.saveFailed || this.disposed) return;
       nodeId = this.nodeIds.get(nodeId) ?? nodeId;
       await this.mutation(async () => {
         const document = this.state.document!;
@@ -1241,7 +1250,7 @@ export class Editor {
     if (!nodeIds.length) return;
     await this.enqueue(async () => {
       await this.settleSave();
-      if (this.state.error || this.disposed) return;
+      if (this.saveFailed || this.disposed) return;
       const ids = [...new Set(nodeIds.map((id) => this.nodeIds.get(id) ?? id))];
       await this.mutation(async () => {
         for (let start = 0; start < ids.length; start += MAX_IDS) {
@@ -1280,7 +1289,7 @@ export class Editor {
     if (sourceNodeId === targetNodeId) return;
     await this.enqueue(async () => {
       await this.settleSave();
-      if (this.state.error || this.disposed) return;
+      if (this.saveFailed || this.disposed) return;
       await this.mutation(async () => {
         const document = this.state.document!;
         const result = await this.call(this.key(), false, "edge.create", {
@@ -1792,7 +1801,7 @@ export class Editor {
     let created: RuntimeResult<"node.createText"> | undefined;
     await this.enqueue(async () => {
       await this.settleSave();
-      if (this.state.error || this.disposed) return;
+      if (this.saveFailed || this.disposed) return;
       await this.mutation(async () => {
         const document = this.state.document;
         const workspaceId = this.state.workspace?.workspace.id;
@@ -1849,7 +1858,9 @@ export class Editor {
     let saved = false;
     await this.enqueue(async () => {
       await this.settleSave();
-      if (this.state.error || this.disposed) return;
+      // Styles carry no revision, so the backend can't refuse one that would
+      // overwrite another window's.
+      if (this.saveFailed || this.outdated || this.disposed) return;
       await this.mutation(async () => {
         const workspaceId = this.state.workspace?.workspace.id;
         const artifact = this.state.document?.artifacts.find(
@@ -1921,7 +1932,7 @@ export class Editor {
     await this.enqueue(async () => {
       await this.settleSave();
       // Only an unsaved draft blocks; a rejected create must not block a retry.
-      if ((this.state.dirty && this.state.error) || this.disposed) return;
+      if (this.saveFailed || this.disposed) return;
       await this.mutation(async () => {
         const document = this.state.document;
         const workspaceId = this.state.workspace?.workspace.id;
@@ -2456,6 +2467,7 @@ export class Editor {
         pending.delete(attempted.artifact.id);
       }
       this.attemptedDrawing = null;
+      this.outdated = false;
       this.savedLayout = JSON.stringify(this.layout(remote));
       this.savedArtifacts = new Map(
         remote.artifacts.map((artifact) => [artifact.id, content(artifact)]),

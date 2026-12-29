@@ -1402,6 +1402,8 @@
           },
           (fraction) => (importProgress = fraction),
         );
+        // The next file would clear the message that says why this one failed.
+        if (editorState.error) break;
         index += 1;
       }
     } catch (error) {
