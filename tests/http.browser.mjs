@@ -3931,7 +3931,7 @@ test("picked files are copied, previewed, and shared with the next prompt", asyn
   }
 });
 
-test("the undo shortcut reverses an accidental drag in the rendered app and saves it", async () => {
+test("the undo shortcut reverses an accidental drag, and the cheat sheet lists it, in the rendered app", async () => {
   const backend = await startBackend();
   key = backend.connectionKey;
   let browser;
@@ -4067,6 +4067,86 @@ test("the undo shortcut reverses an accidental drag in the rendered app and save
       `(() => { const rect = document.querySelector(${JSON.stringify(nodeSelector)}).getBoundingClientRect(); return Math.abs(rect.left + rect.width / 2 - ${moved.x}) < 2; })()`,
       "the note to move again on redo",
     );
+
+    // The cheat sheet opens from the canvas, keeps focus inside, and gives it back.
+    const press = async (key, code, keyCode, modifiers = 0) => {
+      for (const type of ["keyDown", "keyUp"])
+        await browser.send(
+          "Input.dispatchKeyEvent",
+          {
+            type,
+            key,
+            code,
+            windowsVirtualKeyCode: keyCode,
+            modifiers,
+            // Printable keys type into a focused field, as they do for a user.
+            ...(type === "keyDown" && key.length === 1 && !(modifiers & 6)
+              ? { text: key }
+              : {}),
+          },
+          browser.sessionId,
+        );
+    };
+    const sheet = `document.querySelector('dialog:modal[aria-label="Keyboard shortcuts"]')`;
+    const closed = `!document.querySelector('dialog')`;
+    const focused = () =>
+      evaluate(browser, `document.activeElement?.getAttribute('aria-label')`);
+    const body = `${nodeSelector} .card-body`;
+    await evaluate(
+      browser,
+      `document.querySelector(${JSON.stringify(body)}).focus()`,
+    );
+    const noteLabel = await focused();
+    for (const [key, modifiers] of [
+      ["?", 8],
+      ["/", PRIMARY_MODIFIER],
+    ]) {
+      await press(key, "Slash", 191, modifiers);
+      await waitFor(browser, `!!${sheet}`, `the cheat sheet on ${key}`);
+      assert.match(
+        await evaluate(browser, `${sheet}.textContent`),
+        /Undo[\s\S]*Redo/,
+      );
+      assert.equal(await focused(), "Close keyboard shortcuts");
+      await press("Tab", "Tab", 9);
+      assert.equal(await focused(), "Shortcut list");
+      await press("Tab", "Tab", 9);
+      assert.equal(await focused(), "Close keyboard shortcuts");
+      await press("Escape", "Escape", 27);
+      // Gone, not only fading: reopening mid-fade takes a frame to refocus.
+      await waitFor(browser, closed, "the closed cheat sheet");
+      assert.equal(await focused(), noteLabel);
+    }
+
+    const button = '.canvas-nav [aria-label="Keyboard shortcuts"]';
+    await clickAt(browser, await boxOf(browser, button));
+    await waitFor(browser, `!!${sheet}`, "the cheat sheet from its button");
+    await clickAt(
+      browser,
+      await boxOf(browser, '[aria-label="Close keyboard shortcuts"]'),
+    );
+    await waitFor(browser, closed, "the cheat sheet closed by button");
+    assert.equal(await focused(), "Keyboard shortcuts");
+
+    // Typing a question mark in a note is only text.
+    await evaluate(
+      browser,
+      `document.querySelector(${JSON.stringify(body)}).focus()`,
+    );
+    await press("Enter", "Enter", 13);
+    const note = `document.querySelector(${JSON.stringify(`${nodeSelector} textarea`)})`;
+    await waitFor(
+      browser,
+      `!!${note} && document.activeElement === ${note}`,
+      "the note's text field",
+    );
+    await press("?", "Slash", 191, 8);
+    await waitFor(
+      browser,
+      `${note}?.value.includes('?')`,
+      "the typed question mark",
+    );
+    assert.equal(await evaluate(browser, `!!${sheet}`), false);
   } catch (error) {
     if (browser)
       error.message += `\nRendered state: ${await evaluate(browser, "JSON.stringify({text:document.body.innerText.slice(-1000)})")}`;
