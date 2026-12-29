@@ -2216,7 +2216,10 @@ export class Editor {
   }
 
   private edit(document: CanvasDocument) {
-    this.publish({ document });
+    // With nothing unsaved, an error is from an earlier action, not a failed
+    // save. Keeping it would hold this edit back as if its own save had failed.
+    const error = this.state.dirty ? this.state.error : "";
+    this.publish({ document, error });
     clearTimeout(this.timer);
     if (this.state.dirty && !this.state.error && !this.disposed)
       this.timer = setTimeout(() => void this.save(), 400);
