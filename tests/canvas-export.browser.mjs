@@ -64,7 +64,12 @@ const harness = `<!doctype html><html><body>
       },
     };
   }
-  mount(CanvasExport, { target: document.body, props: { canvas: window.canvas } });
+  // Stands in for the rendered canvas that an image export reads.
+  const surface = document.createElement("main");
+  surface.style.background = "rgb(238, 240, 250)";
+  surface.innerHTML = '<div class="svelte-flow__viewport" style="position: relative; width: 800px; height: 600px"><div class="svelte-flow__node" data-id="node-id" style="position: absolute; left: 20px; top: 30px"><div style="width: 100px; height: 40px">Staged note</div></div></div>';
+  mount(CanvasExport, { target: document.body, props: { canvas: window.canvas, surface } });
+  document.body.append(surface);
 </script></body></html>`;
 
 async function press(page, key, code, keyCode) {
@@ -149,6 +154,7 @@ test(
             "svelte/internal/client",
             "svelte/internal/disclose-version",
             "svelte/internal/flags/legacy",
+            "svelte/transition",
             "@tauri-apps/api/core",
           ],
           noDiscovery: true,
@@ -399,6 +405,93 @@ test(
           assert.deepEqual(
             await evaluate(page, "window.bridge.calls.map(call => call.args)"),
             Array(3).fill({ markdown: expected, suggestedName: `${title}.md` }),
+          );
+          assert.deepEqual(await evaluate(page, "window.canvas"), document);
+        },
+      );
+      await t.test(
+        "a desktop image export sends the chosen format to the native save, stays open on failure, and is quiet when cancelled",
+        async () => {
+          await open(page, `${url}?desktop`);
+          const click = (selector) =>
+            evaluate(
+              page,
+              `document.querySelector(${JSON.stringify(selector)}).click()`,
+            );
+          const shown =
+            "!!document.querySelector('dialog[open] .image-export')";
+          const settled = `document.querySelector('.image-export [type=submit]')?.textContent === 'Export'`;
+          const calls = (count) =>
+            waitFor(
+              page,
+              `window.bridge.calls.length === ${count}`,
+              `native image call ${count}`,
+            );
+          await click('[aria-label="Export image"]');
+          await waitFor(page, shown, "the image dialog");
+          assert.equal(
+            await evaluate(
+              page,
+              `document.querySelector('.image-export input[value="selected"]').disabled`,
+            ),
+            true,
+            "nothing is selected",
+          );
+
+          await click(".image-export [type='submit']");
+          await calls(1);
+          const png = await evaluate(page, "window.bridge.calls[0]");
+          assert.equal(png.command, "export_image");
+          assert.equal(png.args.format, "png");
+          assert.equal(png.args.suggestedName, `${title}.png`);
+          const bytes = Buffer.from(png.args.data, "base64");
+          assert.equal(bytes.subarray(1, 4).toString(), "PNG");
+          // One 100 by 40 object with its margin, at two pixels per unit.
+          assert.deepEqual(
+            [bytes.readUInt32BE(16), bytes.readUInt32BE(20)],
+            [328, 208],
+          );
+          await evaluate(page, "window.bridge.reject('Disk is full')");
+          await waitFor(page, settled, "the failed export");
+          assert.match(
+            await evaluate(
+              page,
+              "document.querySelector('.image-export [role=alert]').textContent",
+            ),
+            /Export failed: Disk is full\. .*try again/,
+          );
+
+          await click('.image-export input[value="svg"]');
+          await click(".image-export [type='submit']");
+          await calls(2);
+          const svg = await evaluate(page, "window.bridge.calls[1].args");
+          assert.equal(svg.format, "svg");
+          assert.equal(svg.suggestedName, `${title}.svg`);
+          const source = Buffer.from(svg.data, "base64").toString("utf8");
+          assert.match(source, /viewBox="-12 -2 164 104"/);
+          assert.match(source, /<title>Research café 図<\/title>/);
+          assert.match(source, />Staged note<\/text>/);
+          await evaluate(page, "window.bridge.resolve(false)");
+          await waitFor(page, settled, "the cancelled export");
+          assert.equal(await evaluate(page, shown), true);
+          assert.equal(
+            await evaluate(
+              page,
+              "!!document.querySelector('.image-export [role=alert]')",
+            ),
+            false,
+          );
+
+          await click(".image-export [type='submit']");
+          await calls(3);
+          await evaluate(page, "window.bridge.resolve(true)");
+          await waitFor(page, `!(${shown})`, "the closed dialog");
+          assert.equal(
+            await evaluate(
+              page,
+              "document.querySelector('.canvas-export__status').textContent",
+            ),
+            "Image exported.",
           );
           assert.deepEqual(await evaluate(page, "window.canvas"), document);
         },

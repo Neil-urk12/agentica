@@ -4624,6 +4624,277 @@ test("canvas search finds, steps through, and filters objects without changing t
   }
 });
 
+test("canvas image export saves the whole canvas or the selection as SVG and PNG", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentica-image-"));
+  const downloads = join(root, "downloads");
+  mkdirSync(downloads);
+  const backend = await startBackend();
+  key = backend.connectionKey;
+  let browser;
+  const rpc = async (method, params) => {
+    const reply = await send(port, {
+      body: JSON.stringify({
+        protocolVersion: 1,
+        id: crypto.randomUUID(),
+        method,
+        params,
+      }),
+    });
+    assert.equal(reply.status, 200);
+    const response = RuntimeResponseSchema.parse(JSON.parse(reply.text));
+    assert.equal(response.error, undefined, JSON.stringify(response));
+    return ResultSchemas[method].parse(response.result);
+  };
+  try {
+    const { workspace } = await rpc("workspace.create", { name: "Image work" });
+    const { canvas } = await rpc("canvas.create", {
+      workspaceId: workspace.id,
+      title: "Image canvas",
+    });
+    const reference = { workspaceId: workspace.id, canvasId: canvas.id };
+    const change = async (method, params) =>
+      rpc(method, {
+        ...reference,
+        expectedRevision: (await rpc("canvas.open", reference)).canvas.revision,
+        ...params,
+      });
+    const place = async (method, params) =>
+      (await change(method, { width: 240, height: 120, ...params })).node.id;
+    const note = await place("node.createText", {
+      x: 0,
+      y: 0,
+      height: 200,
+      text: "# Plan <v1> & more\n\n- first *item*\n- [x] ticked\n\nSome `code` and **bold** words that wrap over two lines",
+    });
+    // Shorter than its text, so it is cut on the canvas too.
+    await place("node.createText", {
+      x: 400,
+      y: 0,
+      height: 90,
+      text: "Visible start\n\nsecond\n\nthird\n\nHidden end",
+    });
+    // Far outside the view: an export covers it all the same.
+    const shape = await place("node.createDrawing", {
+      x: 3000,
+      y: 1500,
+      drawing: {
+        shapes: [
+          {
+            kind: "ellipse",
+            x: 0,
+            y: 0,
+            width: 240,
+            height: 120,
+            color: "#22c55e",
+            label: "Service",
+          },
+        ],
+      },
+    });
+    await place("node.createDrawing", {
+      x: 400,
+      y: 300,
+      drawing: {
+        shapes: [
+          {
+            kind: "path",
+            color: "#ef4444",
+            width: 6,
+            points: [
+              [0, 0],
+              [120, 60],
+              [240, 0],
+            ],
+          },
+        ],
+      },
+    });
+    await change("edge.create", {
+      kind: "relationship",
+      sourceNodeId: note,
+      targetNodeId: shape,
+    });
+    await place("node.createWebPreview", {
+      x: 0,
+      y: 300,
+      width: 320,
+      url: "http://localhost:59999/private",
+    });
+    await change("project.open", {
+      path: root,
+      x: 1200,
+      y: 200,
+      width: 600,
+      height: 300,
+    });
+    const before = await rpc("canvas.open", reference);
+
+    browser = await launchBrowser();
+    const run = (script) => evaluate(browser, script);
+    await browser.send("Browser.setDownloadBehavior", {
+      behavior: "allow",
+      downloadPath: downloads,
+    });
+    await browser.send(
+      "Page.navigate",
+      { url: `http://127.0.0.1:${port}/` },
+      browser.sessionId,
+    );
+    await waitFor(
+      browser,
+      `!!document.querySelector('#connection-key')`,
+      "the connection form",
+    );
+    await run(
+      `(() => { const input = document.querySelector('#connection-key'); input.value = ${JSON.stringify(key)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+    );
+    await clickAt(
+      browser,
+      await boxOf(browser, ".connbar button[type='submit']"),
+    );
+    await waitFor(
+      browser,
+      `!!document.querySelector('.home__ready')`,
+      "the connected status",
+    );
+    await openCard(browser, "Image work");
+    await openCard(browser, "Image canvas");
+    const selector = (id) => `.svelte-flow__node[data-id="${id}"]`;
+    await waitFor(
+      browser,
+      `!!document.querySelector('${selector(note)} .md') && document.querySelectorAll('.svelte-flow__edge-path').length === 1`,
+      "the drawn canvas",
+    );
+
+    /** Export through the dialog and return the downloaded file. */
+    const save = async (choices, name) => {
+      await clickAt(
+        browser,
+        await boxOf(browser, '[aria-label="Export image"]'),
+      );
+      await waitFor(
+        browser,
+        `!!document.querySelector('dialog[open] .image-export')`,
+        "the export dialog",
+      );
+      for (const choice of choices)
+        await clickAt(
+          browser,
+          await boxOf(browser, `.image-export input[value="${choice}"]`),
+        );
+      await clickAt(
+        browser,
+        await boxOf(browser, ".image-export [type='submit']"),
+      );
+      await waitFor(
+        browser,
+        `document.querySelector('.canvas-export__status')?.textContent.startsWith('Image download requested.') && !document.querySelector('dialog[open]')`,
+        "the requested download",
+      );
+      const path = join(downloads, name);
+      for (let tries = 0; !existsSync(path) && tries < 100; tries += 1)
+        await delay(100);
+      const bytes = readFileSync(path);
+      rmSync(path);
+      return bytes;
+    };
+    /** What a browser makes of the file: valid XML, its text, and its size. */
+    const read = (svg) =>
+      run(`(() => {
+        const file = new DOMParser().parseFromString(${JSON.stringify(svg.toString("utf8"))}, "image/svg+xml");
+        const root = file.documentElement;
+        return {
+          valid: !file.querySelector("parsererror") && root.localName === "svg",
+          text: [...file.querySelectorAll("text")].map((node) => node.textContent),
+          box: root.getAttribute("viewBox").split(" ").map(Number),
+          strokes: [...file.querySelectorAll("path[stroke]")].map((node) => node.getAttribute("stroke")),
+          background: !!root.querySelector(":scope > path[d^='M" + root.getAttribute("viewBox").split(" ").slice(0, 2).join(" ") + "H']"),
+          html: file.querySelectorAll("foreignObject, script").length,
+          fonts: file.querySelector("style")?.textContent.match(/data:font\\/woff2/g)?.length ?? 0,
+        };
+      })()`);
+
+    const all = await save(["svg"], "Image canvas.svg");
+    const whole = await read(all);
+    assert.equal(whole.valid, true);
+    assert.equal(whole.html, 0);
+    assert.ok(whole.fonts >= 2, "regular and bold are embedded");
+    const words = whole.text.join("|");
+    for (const expected of [
+      "Plan <v1> & more",
+      "first",
+      "item",
+      "ticked",
+      "code",
+      "bold",
+      "Visible start",
+      "Service",
+      "Preview",
+      "The live page is not included",
+    ])
+      assert.ok(whole.text.includes(expected), `${expected} in ${words}`);
+    // Cut like the note on the canvas, and it says so.
+    assert.ok(!words.includes("Hidden end"), words);
+    assert.match(words, /…/);
+    assert.ok(whole.text.some((text) => text.startsWith("agentica-image")));
+    // Neither the folder nor the preview address leaves the app.
+    assert.ok(!all.includes(root) && !all.includes("59999"));
+    assert.ok(!words.includes("Add agent"), "no buttons");
+    assert.ok(whole.strokes.includes("#22c55e"));
+    assert.ok(whole.strokes.includes("#ef4444"));
+    assert.equal(whole.background, true);
+    const [left, top, width, height] = whole.box;
+    assert.ok(left <= 0 && top <= 0, String(whole.box));
+    assert.ok(left + width >= 3240 && top + height >= 1620);
+
+    // Select the note and the shape; the connection between them comes along.
+    await clickAt(browser, await boxOf(browser, `${selector(note)} .md-h`));
+    const only = await read(
+      await save(["svg", "selected", "transparent"], "Image canvas.svg"),
+    );
+    assert.ok(only.text.includes("Plan <v1> & more"));
+    assert.ok(!only.text.includes("Visible start"));
+    assert.equal(only.background, false);
+    assert.deepEqual(only.box.slice(2), [304, 264], "one note and its margin");
+
+    const png = await save(["png"], "Image canvas.png");
+    assert.equal(png.subarray(1, 4).toString(), "PNG");
+    const scale = png.readUInt32BE(16) / width;
+    assert.equal(scale, 2);
+    assert.equal(png.readUInt32BE(20), Math.floor(height * 2));
+    // The picture holds what is outside the view: the green outline.
+    const pixel = (x, y, data) =>
+      run(`(async () => {
+        const image = new Image();
+        image.src = "data:image/png;base64,${data.toString("base64")}";
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, -${Math.round((x - left) * 2)}, -${Math.round((y - top) * 2)});
+        return [...context.getImageData(0, 0, 1, 1).data];
+      })()`);
+    assert.deepEqual(await pixel(3120, 1501, png), [34, 197, 94, 255]);
+    assert.deepEqual(await pixel(2000, 1000, png), [238, 240, 250, 255]);
+    const clear = await save(["png", "transparent"], "Image canvas.png");
+    assert.deepEqual(await pixel(2000, 1000, clear), [0, 0, 0, 0]);
+
+    const after = await rpc("canvas.open", reference);
+    assert.deepEqual(
+      { nodes: after.nodes, artifacts: after.artifacts, edges: after.edges },
+      { nodes: before.nodes, artifacts: before.artifacts, edges: before.edges },
+    );
+  } catch (error) {
+    if (browser)
+      error.message += `\nRendered state: ${await evaluate(browser, "JSON.stringify({text:document.body.innerText.slice(-1000)})")}`;
+    throw error;
+  } finally {
+    await browser?.close();
+    await stopBackend(backend.child);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("layout presets and canvas backgrounds switch live without resetting work, sessions, or compact overlays", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentica-layout-"));
   const project = join(root, "project");
@@ -4692,7 +4963,12 @@ test("layout presets and canvas backgrounds switch live without resetting work, 
     `(() => { const b = document.querySelector('[aria-label="${label}"]'); if (!b) return false; const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= ${width} && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button') === b; })()`;
   // The rail's export status must paint above compact overlays.
   const exportShown = `(() => { const s = document.querySelector('.rail .canvas-export__status'); const r = s?.getBoundingClientRect(); return !!s?.textContent && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === s; })()`;
-  const moved = ["Canvas gallery", "Open project", "Export Markdown"];
+  const moved = [
+    "Canvas gallery",
+    "Open project",
+    "Export Markdown",
+    "Export image",
+  ];
   const railLabels = ["Toggle nodes", "Toggle inspector", "Settings", ...moved];
   const openSettings = async (opener) => {
     await run(`(${opener}).focus()`);
