@@ -94,6 +94,13 @@
     historyButton?.focus();
   }
 
+  /** Escape inside the panel closes only the history, nothing on the canvas. */
+  function escapeHistory(event: KeyboardEvent) {
+    if (!historyOpen || event.key !== "Escape") return;
+    event.stopPropagation();
+    closeHistory();
+  }
+
   /** Open a chat (null for a new one) starting at its latest message. */
   function show(next: string | null) {
     historyOpen = false;
@@ -150,6 +157,7 @@
   }}
 />
 
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside
   class="chat"
   aria-label="Conversation"
@@ -157,6 +165,7 @@
   tabindex="-1"
   style="--chat-w: {width}px"
   bind:this={panel}
+  onkeydown={escapeHistory}
 >
   <button
     class="chat__grip"
