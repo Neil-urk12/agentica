@@ -25,6 +25,11 @@ installers and publishes the release. Keep validation evidence in the
 - The SVG uses real text and shapes with the app's font embedded, so it stays
   sharp and opens in drawing apps. PNGs are twice the canvas size; a canvas too
   large for that is scaled down, and the app says so.
+- Text that is cut off or scrolled away, hidden parts of a page, and photo details
+  such as a location are left out of the file. An SVG drawing on the canvas is kept
+  as it came.
+- The export waits up to 10 seconds for files that are still loading, and an image
+  that can't be opened gets a notice instead of stopping the export.
 
 ### Canvas search fixes (2026-12-30)
 
