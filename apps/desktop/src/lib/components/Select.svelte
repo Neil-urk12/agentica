@@ -49,7 +49,7 @@
     requestAnimationFrame(() => list?.focus());
   }
 
-  function close(refocus = true) {
+  export function close(refocus = true) {
     open = false;
     if (refocus) trigger?.focus();
   }

@@ -4091,6 +4091,7 @@
               bind:type={searchType}
               count={searchMatches.length}
               position={searchMatches.indexOf(searchCurrent) + 1}
+              {apple}
               onStep={(direction) => void stepSearch(direction)}
               onClose={closeSearch}
             />
