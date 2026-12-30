@@ -1024,6 +1024,38 @@ function shownIn({
   return (id) => !id.startsWith("preview-") && (!chosen || chosen.has(id));
 }
 
+/** Whether a file's preview is drawn, or has failed for good. */
+function isLoaded(file: Element): boolean {
+  if (file.matches("[aria-busy='true']")) return false;
+  const frames = Array.from(file.querySelectorAll("iframe"));
+  const pages = frames.map((frame) => frame.contentDocument);
+  return (
+    pages.every(
+      (page) => page?.URL === "about:srcdoc" && page.readyState === "complete",
+    ) &&
+    [file, ...pages].every((part) =>
+      Array.from(part?.querySelectorAll("img") ?? []).every(
+        (image) => image.complete,
+      ),
+    )
+  );
+}
+
+/** How many files in a capture would show no preview yet. */
+export function loadingFiles(
+  options: Pick<CaptureOptions, "surface" | "document" | "only">,
+): number {
+  const shown = shownIn(options);
+  return Array.from(
+    options.surface.querySelectorAll<HTMLElement>(
+      ".svelte-flow__node[data-id]",
+    ),
+  ).filter((node) => {
+    const file = shown(node.dataset.id!) && node.querySelector(".file");
+    return file && !isLoaded(file);
+  }).length;
+}
+
 /**
  * Read the canvas as it is laid out now, wherever the view is: staged edits
  * included, proposals and anything private or live left out. Null when there
