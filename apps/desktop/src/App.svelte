@@ -369,6 +369,7 @@
   // true opens settings without a section (narrow windows show the category list).
   let settingsOpen = $state<boolean | SettingsSection>(false);
   let shortcutsOpen = $state(false);
+  let imageExportOpen = $state(false);
   let themeChoice = $state<ThemeChoice>(readThemeChoice());
   // Tracked so a System choice follows the OS while the app is open.
   let systemDark = $state(systemPrefersDark());
@@ -3100,6 +3101,7 @@
     const dialogOpen =
       settingsOpen ||
       shortcutsOpen ||
+      imageExportOpen ||
       reader ||
       projectDialog ||
       removal ||
@@ -3595,6 +3597,7 @@
               surface={canvasEl}
               {edges}
               {selectedIds}
+              bind:choosing={imageExportOpen}
             />
           {/if}
           <AttentionQueue
@@ -3822,6 +3825,7 @@
                 surface={canvasEl}
                 {edges}
                 {selectedIds}
+                bind:choosing={imageExportOpen}
                 rail
               />
             </div>

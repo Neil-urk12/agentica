@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import type { CanvasDocument } from "../editor";
   import { canvasMarkdown, downloadMarkdown } from "../canvas-export";
@@ -13,6 +14,8 @@
     selectedIds?: string[];
     /** Icon-only in the activity bar, with messages opening to its right. */
     rail?: boolean;
+    /** The image dialog is open, so canvas shortcuts must wait. */
+    choosing?: boolean;
   }
   let {
     canvas,
@@ -20,8 +23,10 @@
     edges = [],
     selectedIds = [],
     rail = false,
+    choosing = $bindable(false),
   }: Props = $props();
-  let choosing = $state(false);
+  // The canvas can close, or the layout change, while the dialog is open.
+  onDestroy(() => (choosing = false));
   let busy = $state(false);
   let message = $state("");
   let error = $state("");
