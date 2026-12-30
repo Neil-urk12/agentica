@@ -107,6 +107,7 @@
   import CanvasSearch from "./lib/components/CanvasSearch.svelte";
   import {
     findMatches,
+    foldText,
     isSearchShortcut,
     searchItems,
     searchShortcutLabel,
@@ -590,18 +591,23 @@
   const tileIds = $derived(placedTiles?.map((tile) => tile.id).join() ?? "");
   /** Steps read the terminals again, so output since the last key is found. */
   let searchReads = $state(0);
-  /** Name and terminal text of each tile, read only while searching for text. */
+  /** Folded name and terminal text of each tile, read only while searching for text. */
   const tileTexts = $derived.by(() => {
     void searchReads;
     void sessionRevision;
     const reading = searchOpen && !!searchQuery.trim() && !!tileIds;
-    return new Map(
-      untrack(() => (reading ? (placedTiles ?? []) : [])).map((tile) => [
-        tile.id,
-        tile.kind === "changes"
-          ? ["Changes"]
-          : [sessions.name(tile), sessions.output(agentOwner(tile.id))],
-      ]),
+    // Moving an object or the view changes the document, not the terminals.
+    return untrack(
+      () =>
+        new Map(
+          (reading ? (placedTiles ?? []) : []).map((tile) => [
+            tile.id,
+            (tile.kind === "changes"
+              ? ["Changes"]
+              : [sessions.name(tile), sessions.output(agentOwner(tile.id))]
+            ).map(foldText),
+          ]),
+        ),
     );
   });
   const searchMatches = $derived(
