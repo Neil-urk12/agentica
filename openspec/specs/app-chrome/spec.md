@@ -186,7 +186,7 @@ When the canvas picker appears, keyboard focus SHALL start in the canvas title f
 
 ### Requirement: Persistent activity rail on the canvas
 
-Activity bar SHALL render a persistent left rail within the open-canvas stage, with Canvas gallery, Nodes and Inspector toggles, Open project, and Export Markdown at the top and Settings at the bottom. The rail SHALL reserve its own width even when the sidebar is closed. This preset SHALL NOT also show the Classic floating left toggles or the top-bar Canvas gallery, Open project, Export Markdown, or Settings controls. Export Markdown in the rail SHALL be icon-only with its accessible name, and its status and error messages SHALL appear beside the rail within the window. Classic SHALL retain its current controls and SHALL NOT show the rail. The rail SHALL NOT add items beyond those listed.
+Activity bar SHALL render a persistent left rail within the open-canvas stage, with Canvas gallery, Nodes and Inspector toggles, Open project, Export Markdown, and Export image at the top and Settings at the bottom. The rail SHALL reserve its own width even when the sidebar is closed. This preset SHALL NOT also show the Classic floating left toggles or the top-bar Canvas gallery, Open project, Export Markdown, Export image, or Settings controls. Export Markdown and Export image in the rail SHALL be icon-only with their accessible names, and their status and error messages SHALL appear beside the rail within the window. Classic SHALL retain its current controls and SHALL NOT show the rail. The rail SHALL NOT add items beyond those listed.
 
 #### Scenario: Activity bar with the sidebar closed
 
