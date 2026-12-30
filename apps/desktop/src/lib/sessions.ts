@@ -1,4 +1,4 @@
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type IBufferLine } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import {
   BUILTIN_AGENT_LABELS,
@@ -75,6 +75,20 @@ interface Entry {
   focused?: boolean;
   focusReport?: Promise<void>;
 }
+/**
+ * Where the text of a wrapped row ends. A double-width character that doesn't
+ * fit goes to the next row and leaves an empty cell, which would read as a space
+ * inside the line.
+ */
+function rowEnd(line: IBufferLine, next: IBufferLine) {
+  const last = line.getCell(line.length - 1);
+  const gap =
+    last?.getWidth() === 1 &&
+    !last.getChars() &&
+    next.getCell(0)?.getWidth() === 2;
+  return gap ? line.length - 1 : line.length;
+}
+
 export class SessionManager {
   capabilities: SessionResult<"capabilities"> | null = null;
   connected = false;
@@ -586,8 +600,15 @@ export class SessionManager {
     let text = "";
     for (let row = 0; buffer && row < buffer.length; row += 1) {
       // A long line wraps over several rows; only its last one is trimmed.
-      const wraps = !!buffer.getLine(row + 1)?.isWrapped;
-      text += buffer.getLine(row)?.translateToString(!wraps) ?? "";
+      const line = buffer.getLine(row);
+      const next = buffer.getLine(row + 1);
+      const wraps = !!next?.isWrapped;
+      text +=
+        line?.translateToString(
+          !wraps,
+          0,
+          wraps ? rowEnd(line, next) : undefined,
+        ) ?? "";
       if (!wraps) text += "\n";
     }
     return text;
