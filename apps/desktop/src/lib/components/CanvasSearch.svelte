@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { SEARCH_TYPES, type SearchType } from "../canvas-search";
+  import {
+    SEARCH_TYPES,
+    isSearchShortcut,
+    type SearchType,
+  } from "../canvas-search";
   import Icon from "./Icon.svelte";
   import Select from "./Select.svelte";
 
@@ -10,6 +14,7 @@
     /** Matching objects, and which one the view is on (1-based; 0 for none). */
     count: number;
     position: number;
+    apple?: boolean;
     onStep: (direction: 1 | -1) => void;
     onClose: () => void;
   }
@@ -18,10 +23,12 @@
     type = $bindable(),
     count,
     position,
+    apple = false,
     onStep,
     onClose,
   }: Props = $props();
   let input: HTMLInputElement;
+  let types: Select;
   const searching = $derived(!!query.trim() || type !== "all");
   const result = $derived(
     !searching
@@ -39,10 +46,28 @@
     input.select();
   }
   onMount(focus);
+
+  /** The type list keeps its keys from the canvas, so it needs its own. */
+  function findFromTypes(event: KeyboardEvent) {
+    if (
+      !isSearchShortcut(event, apple) ||
+      !(event.target as HTMLElement).closest(".select")
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    types.close(false);
+    focus();
+  }
 </script>
 
 <!-- Escape is handled by the canvas, so it also closes search from an object. -->
-<div class="canvas-search" role="search" aria-label="Search canvas">
+<div
+  class="canvas-search"
+  role="search"
+  aria-label="Search canvas"
+  onkeydowncapture={findFromTypes}
+>
   <div class="canvas-search__field">
     <Icon name="search" size={18} />
     <input
@@ -64,11 +89,16 @@
   </div>
   <div class="canvas-search__actions">
     <Select
+      bind:this={types}
       class="canvas-search__type"
       label="Filter by type"
       value={type}
       options={SEARCH_TYPES}
-      onchange={(value) => (type = value as SearchType)}
+      onchange={(value) => {
+        type = value as SearchType;
+        // Enter steps from the field; on the list it would open it again.
+        input.focus();
+      }}
     />
     <button
       class="icon-btn"
@@ -86,7 +116,12 @@
       aria-label="Next match"
       disabled={!count}
       onclick={() => onStep(1)}
-      ><Icon name="keyboard_arrow_down" size={18} /></button
+      onkeydown={(event) => {
+        // Shift+Enter goes back here too, not to the next match.
+        if (event.key !== "Enter" || !event.shiftKey) return;
+        event.preventDefault();
+        onStep(-1);
+      }}><Icon name="keyboard_arrow_down" size={18} /></button
     >
     <button
       class="icon-btn"
