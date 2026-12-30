@@ -12,6 +12,20 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Canvas image export (2026-12-30)
+
+- Added: **Export image** saves the whole canvas or the selected objects as a
+  PNG or an SVG, on the canvas color or a transparent background (#32). Desktop
+  asks where to save; browser mode downloads the file.
+- The image shows notes, drawings, shapes, connections, groups, and file previews
+  as they look on the canvas, wherever the view is. Selection rings, buttons,
+  search highlights, and proposals under review are left out.
+- Terminals, web previews, and Changes tiles appear as named empty frames, and
+  project folder paths are left out, because an image is made to be shared.
+- The SVG uses real text and shapes with the app's font embedded, so it stays
+  sharp and opens in drawing apps. PNGs are twice the canvas size; a canvas too
+  large for that is scaled down, and the app says so.
+
 ### Canvas search fixes (2026-12-30)
 
 - Fixed: choosing a type returns to the search field, so **Enter** moves to a

@@ -67,6 +67,35 @@ Searching never changes the selection, so the next prompt still sends what you
 picked. While a text field or terminal has focus, the shortcut is left to the
 browser or program.
 
+### Exporting an image
+
+Select **Export image**, next to Export Markdown, to save a picture of the
+canvas:
+
+- **Entire canvas** covers everything on it, not just what is in view.
+  **Selected objects** covers what you selected and the connections between those
+  objects.
+- **PNG** suits chats, documents, and slides. **SVG** stays sharp at any size and
+  opens in drawing apps as text and shapes you can edit.
+- The background is the canvas color or **Transparent**. Colors follow the
+  current theme, so text on a transparent image exported from the dark theme is
+  light.
+
+The desktop app asks where to save the file; a browser downloads it.
+
+Objects look as they do on the canvas, so a note too small for its text is cut
+short and ends in "…". Make the note taller first, or use **Export Markdown** for
+the full text. Buttons, selection rings, search highlights, the background dots
+or lines, and proposals you haven't applied are left out.
+
+Session terminals, web previews, and Changes tiles appear as empty frames with
+their name, and a project shows its name without the folder path. Text you wrote
+in notes, and images and files on the canvas, are shown as they are, so check them
+before you share the image.
+
+A PNG has two pixels per canvas unit. A very large canvas is scaled down to what
+browsers can draw, and the app says by how much; SVG has no such limit.
+
 ### Canvas background
 
 Under **Settings → Appearance → Canvas Background**, choose **Dots** (the
@@ -81,9 +110,9 @@ If the app cannot save it, the change lasts until you close the window.
 - **Classic** (default): floating Nodes and Inspector buttons at the canvas's
   top-left, and Settings in the top bar.
 - **Activity bar**: a slim rail on the left with Canvas gallery, Nodes,
-  Inspector, Open project, and Export Markdown at the top and Settings at the
-  bottom. The two buttons still toggle their sections independently, so both can
-  be open, stacked in one sidebar.
+  Inspector, Open project, Export Markdown, and Export image at the top and
+  Settings at the bottom. The two buttons still toggle their sections
+  independently, so both can be open, stacked in one sidebar.
 
 The choice applies immediately, keeps open panels, sizes, selection, drafts, and
 running sessions, and is remembered on this device for every canvas. If the
