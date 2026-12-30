@@ -85,7 +85,7 @@ The canvas SHALL open a search bar when the user presses Ctrl+F (Cmd+F on Apple 
 
 #### Scenario: Step through matches
 
-- **WHEN** the user presses Enter or Shift+Enter in the search field
+- **WHEN** the user presses Enter or Shift+Enter in the search field, or Shift+Enter on the next-match button
 - **THEN** the view moves smoothly, or at once under reduced motion, until the next or previous match is centered or fitted within the unobscured canvas region
 - **AND** a match in a collapsed project expands that project
 
@@ -99,7 +99,7 @@ The canvas SHALL open a search bar when the user presses Ctrl+F (Cmd+F on Apple 
 - **WHEN** the user presses Escape in the search bar or on the canvas
 - **THEN** the bar closes, all highlights clear, and focus returns to the canvas
 - **AND** the selection is kept
-- **AND** an open list or project menu that has focus closes first, leaving search open
+- **AND** an open list, project menu, or chat history that has focus closes first, leaving search open
 
 ### Requirement: Concise and accurate prompt context
 

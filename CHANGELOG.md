@@ -12,6 +12,21 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Canvas search fixes (2026-12-30)
+
+- Fixed: choosing a type returns to the search field, so **Enter** moves to a
+  match instead of opening the list again. **Ctrl+F** (**⌘F** on macOS) works
+  from the type list, and **Shift+Enter** goes back from the next-match button.
+- Fixed: the ring goes around a whole task card that has grown past its saved
+  size.
+- Fixed: Escape in the chat history closes only the history. It also closed
+  search, or cleared the selection.
+- Fixed: Chinese, Japanese, and other double-width text that wraps in a terminal
+  is found, and so are words such as "Straße" and "İstanbul" typed in another
+  case.
+- Fixed: moving objects or the view while searching stays smooth with several
+  full terminals. Each move read them all again.
+
 ### Canvas search (2026-12-29)
 
 - Added: search a canvas with **Ctrl+F** (**⌘F** on macOS) or the search button

@@ -53,7 +53,7 @@ the bar shows how many there are. Then:
 - **All types** narrows the search to notes, drawings, files, web previews,
   projects, or sessions. With no text, it shows every object of that type.
 - **Escape** closes search and brings everything back. An open list or project
-  menu closes first.
+  menu closes first, and so does the chat history while you are in the chat.
 
 Search ignores case and looks in note source text, shape labels, file names and
 the text extracted from files, preview addresses, project and session names, and
