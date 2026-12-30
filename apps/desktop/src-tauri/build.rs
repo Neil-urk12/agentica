@@ -7,6 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "session_shutdown",
             "open_file",
             "export_markdown",
+            "export_image",
             "backup_workspace",
             "restore_workspace",
         ]),

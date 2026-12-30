@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod export_file;
 mod login_path;
-mod markdown_export;
 use agentica_runtime::{
     changes, default_data_root,
     mcp::{self, McpService},
@@ -206,13 +206,49 @@ async fn export_markdown(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_file_name(markdown_export::suggested_file_name(&suggested_name))
+            .set_file_name(export_file::suggested_file_name(&suggested_name, "md"))
             .add_filter("Markdown", &["md"])
             .blocking_save_file();
-        markdown_export::save_selection(selection, &markdown)
+        export_file::save_selection(selection, markdown.as_bytes(), "Markdown")
     })
     .await
     .map_err(|error| format!("Markdown export task failed: {error}"))?
+}
+
+/// Save a prepared canvas image only to the destination chosen in a native
+/// dialog. The bytes arrive as base64, which is far smaller than a JSON array.
+#[tauri::command]
+async fn export_image(
+    data: String,
+    format: String,
+    suggested_name: String,
+    window: tauri::WebviewWindow,
+) -> Result<bool, String> {
+    use base64::Engine;
+    use tauri_plugin_dialog::DialogExt;
+    if window.label() != "main" {
+        return Err("Image export is limited to the local main window.".into());
+    }
+    let (kind, extension) = match format.as_str() {
+        "png" => ("PNG", "png"),
+        "svg" => ("SVG", "svg"),
+        _ => return Err("Choose PNG or SVG.".into()),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let image = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|error| format!("The image could not be read: {error}"))?;
+        let selection = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(export_file::suggested_file_name(&suggested_name, extension))
+            .add_filter(kind, &[extension])
+            .blocking_save_file();
+        export_file::save_selection(selection, &image, kind)
+    })
+    .await
+    .map_err(|error| format!("Image export task failed: {error}"))?
 }
 
 /// Back up a workspace to a file the user picks in a native dialog. The path
@@ -452,6 +488,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             session_shutdown,
             open_file,
             export_markdown,
+            export_image,
             backup_workspace,
             restore_workspace
         ])
