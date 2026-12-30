@@ -5,12 +5,13 @@ use std::{
 };
 use tauri_plugin_dialog::FilePath;
 
-pub(super) fn suggested_file_name(name: &str) -> String {
+/// A safe file name for the native dialog, always ending in `extension`.
+pub(super) fn suggested_file_name(name: &str, extension: &str) -> String {
     let safe = super::safe_file_name(name);
     let safe = safe.trim_matches(|c: char| c.is_whitespace() || c == '.');
     let stem = safe
         .rsplit_once('.')
-        .filter(|(_, extension)| extension.eq_ignore_ascii_case("md"))
+        .filter(|(_, found)| found.eq_ignore_ascii_case(extension))
         .map_or(safe, |(stem, _)| stem);
     let mut stem = stem.to_owned();
     // Leave room for the extension on filesystems with a 255-byte name limit.
@@ -22,7 +23,7 @@ pub(super) fn suggested_file_name(name: &str) -> String {
         .chars()
         .any(|c| !matches!(c, '_' | '.') && !c.is_whitespace())
     {
-        return "canvas.md".into();
+        return format!("canvas.{extension}");
     }
     let device = stem
         .split('.')
@@ -41,18 +42,22 @@ pub(super) fn suggested_file_name(name: &str) -> String {
             )
         })
     });
-    format!("{}{stem}.md", if reserved { "_" } else { "" })
+    format!("{}{stem}.{extension}", if reserved { "_" } else { "" })
 }
 
-pub(super) fn save_selection(selection: Option<FilePath>, markdown: &str) -> Result<bool, String> {
+pub(super) fn save_selection(
+    selection: Option<FilePath>,
+    contents: &[u8],
+    kind: &str,
+) -> Result<bool, String> {
     let Some(selection) = selection else {
         return Ok(false);
     };
     let path = selection
         .into_path()
-        .map_err(|error| format!("Choose a local Markdown file: {error}"))?;
-    write_atomic(&path, |file| file.write_all(markdown.as_bytes())).map_err(|error| {
-        format!("Could not save Markdown: {error}. Choose a writable folder and try again.")
+        .map_err(|error| format!("Choose a local {kind} file: {error}"))?;
+    write_atomic(&path, |file| file.write_all(contents)).map_err(|error| {
+        format!("Could not save {kind}: {error}. Choose a writable folder and try again.")
     })?;
     Ok(true)
 }
@@ -95,13 +100,35 @@ mod tests {
             ("COM0.md", "COM0.md"),
             (" café.md. ", "café.md"),
         ] {
-            assert_eq!(suggested_file_name(input), expected, "{input:?}");
+            assert_eq!(suggested_file_name(input, "md"), expected, "{input:?}");
         }
     }
 
     #[test]
+    fn suggested_image_names_keep_the_chosen_extension() {
+        for (input, extension, expected) in [
+            ("Board.png", "png", "Board.png"),
+            ("Board.PNG", "png", "Board.png"),
+            ("Board.png", "svg", "Board.png.svg"),
+            ("", "svg", "canvas.svg"),
+            ("nul.png", "png", "_nul.png"),
+        ] {
+            assert_eq!(suggested_file_name(input, extension), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn save_writes_image_bytes_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("board.png");
+        let bytes = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 0, 0xff];
+        assert!(save_selection(Some(FilePath::Path(path.clone())), &bytes, "PNG").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
     fn long_unicode_suggested_names_fit_a_file_name() {
-        let name = suggested_file_name(&"画".repeat(200));
+        let name = suggested_file_name(&"画".repeat(200), "md");
         assert!(name.len() <= 184);
         assert!(name.ends_with(".md"));
         assert!(!name.contains('\u{fffd}'));
@@ -112,7 +139,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chosen.md");
         let markdown = "# Café\n\n- [x] 完了\n";
-        assert!(save_selection(Some(FilePath::Path(path.clone())), markdown).unwrap());
+        assert!(save_selection(
+            Some(FilePath::Path(path.clone())),
+            markdown.as_bytes(),
+            "Markdown"
+        )
+        .unwrap());
         assert_eq!(fs::read_to_string(&path).unwrap(), markdown);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
@@ -122,8 +154,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chosen.md");
         fs::write(&path, "previous").unwrap();
-        save_selection(Some(FilePath::Path(path.clone())), "replacement").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "replacement");
+        save_selection(
+            Some(FilePath::Path(path.clone())),
+            b"replacement",
+            "Markdown",
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            b"replacement",
+            "Markdown"
+        );
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
@@ -158,7 +199,12 @@ mod tests {
         let path = dir.path().join("chosen.md");
         fs::create_dir(&path).unwrap();
         fs::write(path.join("previous"), "keep").unwrap();
-        let error = save_selection(Some(FilePath::Path(path.clone())), "replacement").unwrap_err();
+        let error = save_selection(
+            Some(FilePath::Path(path.clone())),
+            b"replacement",
+            "Markdown",
+        )
+        .unwrap_err();
         assert!(error.contains("Choose a writable folder"));
         assert_eq!(fs::read_to_string(path.join("previous")).unwrap(), "keep");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -168,12 +214,12 @@ mod tests {
     fn unavailable_parent_returns_an_error_without_creating_directories() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing").join("chosen.md");
-        assert!(save_selection(Some(FilePath::Path(path)), "content").is_err());
+        assert!(save_selection(Some(FilePath::Path(path)), b"content", "Markdown").is_err());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
     fn cancellation_returns_false_without_writing() {
-        assert!(!save_selection(None, "content").unwrap());
+        assert!(!save_selection(None, b"content", "Markdown").unwrap());
     }
 }

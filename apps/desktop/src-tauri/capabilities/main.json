@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The local main window may exchange validated runtime and native session requests, choose a project folder, save a Markdown export to a file chosen in a native dialog, back up a workspace to and restore one from a file chosen in a native dialog, send provider Chat Completions and model list requests over HTTPS or localhost HTTP, and protect unsaved edits when closing.",
+  "description": "The local main window may exchange validated runtime and native session requests, choose a project folder, save a Markdown or image export to a file chosen in a native dialog, back up a workspace to and restore one from a file chosen in a native dialog, send provider Chat Completions and model list requests over HTTPS or localhost HTTP, and protect unsaved edits when closing.",
   "windows": ["main"],
   "permissions": [
     "allow-runtime-request",
@@ -10,6 +10,7 @@
     "allow-session-shutdown",
     "allow-open-file",
     "allow-export-markdown",
+    "allow-export-image",
     "allow-backup-workspace",
     "allow-restore-workspace",
     "dialog:allow-open",

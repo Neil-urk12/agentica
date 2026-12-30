@@ -13,6 +13,7 @@ name = "agentica-desktop"
 version = "0.3.0"
 dependencies = [
  "agentica-runtime",
+ "base64 0.22.1",
  "serde_json",
  "tauri",
  "tauri-build",
