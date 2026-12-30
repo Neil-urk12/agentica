@@ -160,11 +160,7 @@ mod tests {
             "Markdown",
         )
         .unwrap();
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            b"replacement",
-            "Markdown"
-        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "replacement");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
