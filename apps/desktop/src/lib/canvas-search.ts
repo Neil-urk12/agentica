@@ -28,12 +28,19 @@ export interface SearchItem {
   texts: string[];
 }
 
+/** Lowercase letters that still differ from the same word in capitals. */
+const CASE_PAIRS: Record<string, string> = { ß: "ss", ς: "σ", "i\u0307": "i" };
+
 /**
  * Text as search compares it: without case, and with any run of spaces or line
  * breaks as one space. NFC because macOS file names arrive decomposed.
  */
 export const foldText = (text: string) =>
-  text.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
+  text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/ß|ς|i\u0307/g, (letter) => CASE_PAIRS[letter]!)
+    .replace(/\s+/g, " ");
 
 type Artifact = CanvasDocument["artifacts"][number];
 
