@@ -74,7 +74,7 @@ canvas:
 
 - **Entire canvas** covers everything on it, not just what is in view.
   **Selected objects** covers what you selected and the connections between those
-  objects.
+  objects. A selected project brings its tiles.
 - **PNG** suits chats, documents, and slides. **SVG** stays sharp at any size and
   opens in drawing apps as text and shapes you can edit.
 - The background is the canvas color or **Transparent**. Colors follow the
@@ -84,14 +84,22 @@ canvas:
 The desktop app asks where to save the file; a browser downloads it.
 
 Objects look as they do on the canvas, so a note too small for its text is cut
-short and ends in "…". Make the note taller first, or use **Export Markdown** for
-the full text. Buttons, selection rings, search highlights, the background dots
-or lines, and proposals you haven't applied are left out.
+short and ends in "…", and so does a line of code that is too long. Make the note
+bigger first, or use **Export Markdown** for the full text. Buttons, selection
+rings, search highlights, the background dots or lines, and proposals you haven't
+applied are left out.
 
 Session terminals, web previews, and Changes tiles appear as empty frames with
 their name, and a project shows its name without the folder path. Text you wrote
 in notes, and images and files on the canvas, are shown as they are, so check them
-before you share the image.
+before you share the image. What is cut off or scrolled out of sight isn't in the
+file either, and neither are a photo's details, such as where it was taken. The
+exception is an SVG drawing you added: an exported SVG holds it as it came, with
+any notes its drawing app left inside.
+
+Files take a moment to load after a canvas opens. The export waits up to 10
+seconds for them, and says so if one is still missing. An image the app can't open
+shows as "This image can't be shown".
 
 A PNG has two pixels per canvas unit. A very large canvas is scaled down to what
 browsers can draw, and the app says by how much; SVG has no such limit.
