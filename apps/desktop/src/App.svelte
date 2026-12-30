@@ -3590,7 +3590,12 @@
       <div class="topbar__actions">
         {#if editorState.document}
           {#if layout === "classic"}
-            <CanvasExport canvas={editorState.document} />
+            <CanvasExport
+              canvas={editorState.document}
+              surface={canvasEl}
+              {edges}
+              {selectedIds}
+            />
           {/if}
           <AttentionQueue
             bind:open={queueOpen}
@@ -3812,7 +3817,13 @@
               {@render galleryControl()}
               {@render sidebarToggles()}
               {@render openProjectControl(true)}
-              <CanvasExport canvas={editorState.document} rail />
+              <CanvasExport
+                canvas={editorState.document}
+                surface={canvasEl}
+                {edges}
+                {selectedIds}
+                rail
+              />
             </div>
           {/if}
           <div class="rail__group">{@render settingsControl()}</div>
