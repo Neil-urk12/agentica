@@ -4283,6 +4283,8 @@ test("canvas search finds, steps through, and filters objects without changing t
       width: 600,
       height: 300,
     });
+    // Its controls make a task card grow past the saved height.
+    await rpc("task.set", { ...reference, nodeId: other, enabled: true });
     const objects = async () => {
       const saved = await rpc("canvas.open", reference);
       return { nodes: saved.nodes, artifacts: saved.artifacts };
@@ -4487,6 +4489,95 @@ test("canvas search finds, steps through, and filters objects without changing t
     await press("Escape", "Escape", 27);
     assert.equal(await run(`!!document.querySelector('[role="menu"]')`), false);
     assert.equal((await shown()).result, "2 matches");
+
+    // So does the chat history.
+    await clickAt(browser, await boxOf(browser, '[aria-label="Chat history"]'));
+    await waitFor(
+      browser,
+      `!!document.querySelector('#chat-history')`,
+      "the chat history",
+    );
+    await press("Escape", "Escape", 27);
+    assert.equal(await run(`!!document.querySelector('#chat-history')`), false);
+    assert.equal((await shown()).result, "2 matches");
+
+    // The bar's keys work from its other controls too.
+    const inField = `document.activeElement === document.querySelector('.canvas-search input')`;
+    const pickType = async (value) => {
+      await clickAt(
+        browser,
+        await boxOf(browser, ".canvas-search .select__trigger"),
+      );
+      await clickAt(
+        browser,
+        await boxOf(
+          browser,
+          `.canvas-search [role="option"][data-value="${value}"]`,
+        ),
+      );
+      assert.equal(await run(inField), true, "back in the field");
+    };
+    await pickType("note");
+    await press("Enter", "Enter", 13);
+    await result("1 of 1");
+    await clickAt(
+      browser,
+      await boxOf(browser, ".canvas-search .select__trigger"),
+    );
+    await waitFor(
+      browser,
+      `document.activeElement?.getAttribute('role') === 'listbox'`,
+      "the type list",
+    );
+    await press("f", "KeyF", 70, PRIMARY_MODIFIER);
+    assert.equal(await run(inField), true, "Ctrl/Cmd+F from the type list");
+    assert.equal(
+      await run(`!!document.querySelector('.canvas-search [role="listbox"]')`),
+      false,
+    );
+    await pickType("all");
+    await press("f", "KeyF", 70, PRIMARY_MODIFIER);
+    // A task, a shape and the project.
+    await type("se");
+    await result("3 matches");
+    assert.deepEqual(
+      await run(`(() => {
+        const card = document.querySelector('${selector(other)} .canvas-text');
+        const ring = getComputedStyle(card, '::after');
+        return {
+          grown: card.offsetHeight > card.closest('.svelte-flow__node').offsetHeight,
+          around: ring.content !== 'none' && parseFloat(ring.height) >= card.offsetHeight,
+          single: getComputedStyle(card.closest('.svelte-flow__node'), '::after').content,
+        };
+      })()`),
+      { grown: true, around: true, single: "none" },
+    );
+    await clickAt(browser, await boxOf(browser, '[aria-label="Next match"]'));
+    await result("1 of 3");
+    // A button is only activated by a key that carries its text.
+    const activate = async (modifiers) => {
+      for (const type of ["keyDown", "keyUp"])
+        await browser.send(
+          "Input.dispatchKeyEvent",
+          {
+            type,
+            key: "Enter",
+            code: "Enter",
+            windowsVirtualKeyCode: 13,
+            modifiers,
+            ...(type === "keyDown" ? { text: "\r" } : {}),
+          },
+          browser.sessionId,
+        );
+    };
+    await activate(8);
+    await result("3 of 3");
+    await activate(0);
+    await result("1 of 3");
+    await run(`document.querySelector('.canvas-search input').focus()`);
+    await press("f", "KeyF", 70, PRIMARY_MODIFIER);
+    await type("login");
+    await result("2 matches");
 
     // Under reduced motion a step also waits for a busy editor, which would
     // drop the new view.
