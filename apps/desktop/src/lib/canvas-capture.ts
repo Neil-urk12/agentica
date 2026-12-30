@@ -992,20 +992,25 @@ function readEdge(edge: Element, out: Mark[]): Rect | undefined {
   };
 }
 
+/** Which objects a capture shows. A selected project brings its tiles. */
+function shownIn({
+  document: source,
+  only,
+}: Pick<CaptureOptions, "document" | "only">): (id: string) => boolean {
+  const chosen = only && new Set(only);
+  if (chosen)
+    for (const tile of source.sessionTiles)
+      if (chosen.has(tile.projectId)) chosen.add(tile.id);
+  return (id) => !id.startsWith("preview-") && (!chosen || chosen.has(id));
+}
+
 /**
  * Read the canvas as it is laid out now, wherever the view is: staged edits
  * included, proposals and anything private or live left out. Null when there
  * is nothing to show. Synchronous, so later edits cannot change the picture.
  */
 export function captureCanvas(options: CaptureOptions): CanvasPicture | null {
-  const {
-    surface,
-    document: source,
-    edges,
-    only,
-    transparent,
-    format,
-  } = options;
+  const { surface, document: source, edges, transparent, format } = options;
   const viewport = surface.querySelector<HTMLElement>(".svelte-flow__viewport");
   if (!viewport) return null;
   const origin = viewport.getBoundingClientRect();
@@ -1016,9 +1021,7 @@ export function captureCanvas(options: CaptureOptions): CanvasPicture | null {
     x: 0,
     y: 0,
   };
-  const chosen = only && new Set(only);
-  const shown = (id: string) =>
-    !id.startsWith("preview-") && (!chosen || chosen.has(id));
+  const shown = shownIn(options);
   const boxes: Rect[] = [];
   const marks: Mark[] = [];
   const context = (out: Mark[]): Context => ({
