@@ -157,7 +157,13 @@ const dashes = (style: string, width: number) =>
       : undefined;
 
 /** Background and borders of one box. Shadows and focus rings are left out. */
-function readBox(style: CSSStyleDeclaration, box: Rect, out: Mark[]): void {
+function readBox(
+  style: CSSStyleDeclaration,
+  box: Rect,
+  out: Mark[],
+  /** Replaces a border color that shows a live state. */
+  border?: string,
+): void {
   if (box.width <= 0 || box.height <= 0) return;
   const fill = parsePaint(style.backgroundColor);
   if (fill)
@@ -170,7 +176,7 @@ function readBox(style: CSSStyleDeclaration, box: Rect, out: Mark[]): void {
         kind === "none" || kind === "hidden"
           ? 0
           : px(style[`border${side}Width`]),
-      color: style[`border${side}Color`],
+      color: border ?? style[`border${side}Color`],
     };
   });
   const [top] = sides as [(typeof sides)[number]];
@@ -628,7 +634,9 @@ function readLiveTile(element: Element, context: Context): boolean {
   const [, titleSelector, note] = kind;
   const box = map(context.space, element.getBoundingClientRect());
   const style = styleOf(element);
-  readBox(style, box, context.out);
+  // A tile that waits for the user or failed colors its own border.
+  const border = style.getPropertyValue("--line-strong");
+  readBox(style, box, context.out, border);
   const title = element.querySelector(titleSelector);
   const head = Math.min(36, box.height);
   if (title) {
@@ -647,7 +655,7 @@ function readLiveTile(element: Element, context: Context): boolean {
       },
     );
   }
-  const line = parsePaint(style.borderTopColor);
+  const line = parsePaint(border);
   if (line && box.height > head)
     context.out.push({
       kind: "path",
@@ -954,7 +962,13 @@ function readEdge(edge: Element, out: Mark[]): Rect | undefined {
   const d = path?.getAttribute("d");
   if (!path || !d) return undefined;
   const style = styleOf(path);
-  const stroke = parsePaint(style.stroke);
+  // Selecting objects also darkens the connections between them.
+  const stroke = parsePaint(
+    edge.classList.contains("selected")
+      ? style.getPropertyValue("--xy-edge-stroke") ||
+          style.getPropertyValue("--xy-edge-stroke-default")
+      : style.stroke,
+  );
   const width = px(style.strokeWidth) || 1;
   const dash = style.strokeDasharray;
   out.push({
