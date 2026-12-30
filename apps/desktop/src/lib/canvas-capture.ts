@@ -99,6 +99,9 @@ interface Context {
   decorations: Decoration[];
 }
 
+/** The app's own font, which comes in weights up to 700. */
+const isPoppins = (family: string) => /^"?Poppins/.test(family);
+
 const viewOf = (element: Element) => element.ownerDocument.defaultView!;
 const styleOf = (element: Element, pseudo?: string) =>
   viewOf(element).getComputedStyle(element, pseudo);
@@ -241,12 +244,15 @@ function readBox(
 }
 
 function fontOf(style: CSSStyleDeclaration): Font {
+  const poppins = isPoppins(style.fontFamily);
   return {
     // The app turns off slanted stand-ins for fonts without an italic.
     italic:
       style.fontStyle !== "normal" &&
       style.getPropertyValue("font-synthesis-style") !== "none",
-    weight: style.fontWeight,
+    // Bold inside a heading asks for more than the app's boldest cut.
+    weight:
+      poppins && Number(style.fontWeight) > 700 ? "700" : style.fontWeight,
     size: px(style.fontSize),
     family: style.fontFamily,
   };
@@ -1118,7 +1124,7 @@ const POPPINS: Record<string, () => Promise<{ default: string }>> = {
 async function usedFonts(marks: Mark[]) {
   const weights = new Set(
     textMarks(marks)
-      .filter((mark) => /^"?Poppins/.test(mark.family))
+      .filter((mark) => isPoppins(mark.family))
       .map((mark) => mark.weight),
   );
   return Promise.all(
