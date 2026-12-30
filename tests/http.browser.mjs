@@ -4624,6 +4624,58 @@ test("canvas search finds, steps through, and filters objects without changing t
   }
 });
 
+/** Drive the Export image dialog and read back what the browser downloaded. */
+function imageExports(browser, downloads) {
+  const run = (script) => evaluate(browser, script);
+  /** Export through the dialog and return the downloaded file. */
+  const save = async (choices, name) => {
+    await clickAt(browser, await boxOf(browser, '[aria-label="Export image"]'));
+    await waitFor(
+      browser,
+      `!!document.querySelector('dialog[open] .image-export')`,
+      "the export dialog",
+    );
+    for (const choice of choices)
+      await clickAt(
+        browser,
+        await boxOf(browser, `.image-export input[value="${choice}"]`),
+      );
+    await clickAt(
+      browser,
+      await boxOf(browser, ".image-export [type='submit']"),
+    );
+    await waitFor(
+      browser,
+      `document.querySelector('.canvas-export__status')?.textContent.startsWith('Image download requested.') && !document.querySelector('dialog[open]')`,
+      "the requested download",
+    );
+    const path = join(downloads, name);
+    for (let tries = 0; !existsSync(path) && tries < 100; tries += 1)
+      await delay(100);
+    const bytes = readFileSync(path);
+    rmSync(path);
+    return bytes;
+  };
+  /** What a browser makes of the file: valid XML, its text, and its size. */
+  const read = (svg) =>
+    run(`(() => {
+      const file = new DOMParser().parseFromString(${JSON.stringify(svg.toString("utf8"))}, "image/svg+xml");
+      const root = file.documentElement;
+      return {
+        valid: !file.querySelector("parsererror") && root.localName === "svg",
+        text: [...file.querySelectorAll("text")].map((node) => node.textContent),
+        box: root.getAttribute("viewBox").split(" ").map(Number),
+        images: [...file.querySelectorAll("image")].map((node) => node.getAttribute("href")),
+          faces: file.querySelector("style")?.textContent.match(/font-weight:\\d+/g) ?? [],
+          strokes: [...file.querySelectorAll("path[stroke]")].map((node) => node.getAttribute("stroke")),
+        background: !!root.querySelector(":scope > path[d^='M" + root.getAttribute("viewBox").split(" ").slice(0, 2).join(" ") + "H']"),
+        html: file.querySelectorAll("foreignObject, script").length,
+        fonts: file.querySelector("style")?.textContent.match(/data:font\\/woff2/g)?.length ?? 0,
+      };
+    })()`);
+  return { save, read };
+}
+
 test("canvas image export saves the whole canvas or the selection as SVG and PNG", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentica-image-"));
   const downloads = join(root, "downloads");
@@ -4766,54 +4818,7 @@ test("canvas image export saves the whole canvas or the selection as SVG and PNG
       "the drawn canvas",
     );
 
-    /** Export through the dialog and return the downloaded file. */
-    const save = async (choices, name) => {
-      await clickAt(
-        browser,
-        await boxOf(browser, '[aria-label="Export image"]'),
-      );
-      await waitFor(
-        browser,
-        `!!document.querySelector('dialog[open] .image-export')`,
-        "the export dialog",
-      );
-      for (const choice of choices)
-        await clickAt(
-          browser,
-          await boxOf(browser, `.image-export input[value="${choice}"]`),
-        );
-      await clickAt(
-        browser,
-        await boxOf(browser, ".image-export [type='submit']"),
-      );
-      await waitFor(
-        browser,
-        `document.querySelector('.canvas-export__status')?.textContent.startsWith('Image download requested.') && !document.querySelector('dialog[open]')`,
-        "the requested download",
-      );
-      const path = join(downloads, name);
-      for (let tries = 0; !existsSync(path) && tries < 100; tries += 1)
-        await delay(100);
-      const bytes = readFileSync(path);
-      rmSync(path);
-      return bytes;
-    };
-    /** What a browser makes of the file: valid XML, its text, and its size. */
-    const read = (svg) =>
-      run(`(() => {
-        const file = new DOMParser().parseFromString(${JSON.stringify(svg.toString("utf8"))}, "image/svg+xml");
-        const root = file.documentElement;
-        return {
-          valid: !file.querySelector("parsererror") && root.localName === "svg",
-          text: [...file.querySelectorAll("text")].map((node) => node.textContent),
-          box: root.getAttribute("viewBox").split(" ").map(Number),
-          strokes: [...file.querySelectorAll("path[stroke]")].map((node) => node.getAttribute("stroke")),
-          background: !!root.querySelector(":scope > path[d^='M" + root.getAttribute("viewBox").split(" ").slice(0, 2).join(" ") + "H']"),
-          html: file.querySelectorAll("foreignObject, script").length,
-          fonts: file.querySelector("style")?.textContent.match(/data:font\\/woff2/g)?.length ?? 0,
-        };
-      })()`);
-
+    const { save, read } = imageExports(browser, downloads);
     const all = await save(["svg"], "Image canvas.svg");
     const whole = await read(all);
     assert.equal(whole.valid, true);
@@ -4842,12 +4847,13 @@ test("canvas image export saves the whole canvas or the selection as SVG and PNG
     assert.ok(!words.includes("Add agent"), "no buttons");
     assert.ok(whole.strokes.includes("#22c55e"));
     assert.ok(whole.strokes.includes("#ef4444"));
+    assert.ok(whole.strokes.includes("#b1b1b7"), "the connection");
     assert.equal(whole.background, true);
     const [left, top, width, height] = whole.box;
     assert.ok(left <= 0 && top <= 0, String(whole.box));
     assert.ok(left + width >= 3240 && top + height >= 1620);
 
-    // Select the note and the shape; the connection between them comes along.
+    // Select one note: its connection leads out of the image, so it stays out.
     await clickAt(browser, await boxOf(browser, `${selector(note)} .md-h`));
     const only = await read(
       await save(["svg", "selected", "transparent"], "Image canvas.svg"),
@@ -4856,6 +4862,7 @@ test("canvas image export saves the whole canvas or the selection as SVG and PNG
     assert.ok(!only.text.includes("Visible start"));
     assert.equal(only.background, false);
     assert.deepEqual(only.box.slice(2), [304, 264], "one note and its margin");
+    assert.ok(!only.strokes.includes("#b1b1b7"), "no loose connection");
 
     const png = await save(["png"], "Image canvas.png");
     assert.equal(png.subarray(1, 4).toString(), "PNG");
@@ -4883,6 +4890,332 @@ test("canvas image export saves the whole canvas or the selection as SVG and PNG
     assert.deepEqual(
       { nodes: after.nodes, artifacts: after.artifacts, edges: after.edges },
       { nodes: before.nodes, artifacts: before.artifacts, edges: before.edges },
+    );
+  } catch (error) {
+    if (browser)
+      error.message += `\nRendered state: ${await evaluate(browser, "JSON.stringify({text:document.body.innerText.slice(-1000)})")}`;
+    throw error;
+  } finally {
+    await browser?.close();
+    await stopBackend(backend.child);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("canvas image export keeps hidden, live, and proposed content out, and waits for files", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentica-image-content-"));
+  const downloads = join(root, "downloads");
+  mkdirSync(downloads);
+  const backend = await startBackend();
+  key = backend.connectionKey;
+  let browser;
+  const rpc = async (method, params) => {
+    const reply = await send(port, {
+      body: JSON.stringify({
+        protocolVersion: 1,
+        id: crypto.randomUUID(),
+        method,
+        params,
+      }),
+    });
+    assert.equal(reply.status, 200);
+    const response = RuntimeResponseSchema.parse(JSON.parse(reply.text));
+    assert.equal(response.error, undefined, JSON.stringify(response));
+    return ResultSchemas[method].parse(response.result);
+  };
+  try {
+    const { workspace } = await rpc("workspace.create", {
+      name: "Content work",
+    });
+    const { canvas } = await rpc("canvas.create", {
+      workspaceId: workspace.id,
+      title: "Content canvas",
+    });
+    const reference = { workspaceId: workspace.id, canvasId: canvas.id };
+    const change = async (method, params) =>
+      rpc(method, {
+        ...reference,
+        expectedRevision: (await rpc("canvas.open", reference)).canvas.revision,
+        ...params,
+      });
+    const note = async (x, y, text) =>
+      (await change("node.createText", { x, y, width: 260, height: 120, text }))
+        .node.id;
+    const file = async (x, y, name, mime, bytes, text = "") => {
+      const { uploadId } = await rpc("file.begin", {
+        ...reference,
+        name,
+        mime,
+        size: bytes.length,
+        text,
+      });
+      await rpc("file.chunk", {
+        workspaceId: workspace.id,
+        uploadId,
+        offset: 0,
+        data: bytes.toString("base64"),
+      });
+      const size = { width: 260, height: 160 };
+      return (await change("file.finish", { uploadId, x, y, ...size })).node.id;
+    };
+    // Bolder than the app's font goes.
+    const title = await note(100, 100, "# **Release plan**");
+    const code = await note(
+      400,
+      100,
+      "```\nFIRST words of a line of code that is far too long for its box LAST\n```",
+    );
+    await change("edge.create", {
+      kind: "relationship",
+      sourceNodeId: title,
+      targetNodeId: code,
+    });
+    // A blue photo whose details say where it was taken.
+    const photo = Buffer.from(
+      "/9j/4AAQSkZJRgABAQAAAQABAAD/4QA8RXhpZgAATU0AKgAAAAgAAQEOAAIAAAAZAAAAGgAAAABQaG90byB0YWtlbiBhdCAxMC4zMTU3IE4AAP/bAEMADQkKCwoIDQsKCw4ODQ8TIBUTEhITJxweFyAuKTEwLiktLDM6Sj4zNkY3LC1AV0FGTE5SU1IyPlphWlBgSlFST//bAEMBDg4OExETJhUVJk81LTVPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT//AABEIAAgAEAMBIgACEQEDEQH/xAAVAAEBAAAAAAAAAAAAAAAAAAAABf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAVAQEBAAAAAAAAAAAAAAAAAAAFBv/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AIwCkGP/2Q==",
+      "base64",
+    );
+    assert.ok(photo.includes("taken at 10.3157 N"));
+    await file(100, 680, "photo.jpg", "image/jpeg", photo);
+    await file(400, 680, "damaged.jpg", "image/jpeg", Buffer.from("no photo"));
+    const rows = Array.from({ length: 60 }, (_, row) => `row ${row}.`);
+    const text = rows.join("\n");
+    await file(700, 680, "rows.txt", "text/plain", Buffer.from(text), text);
+    const { projectId } = await change("project.open", {
+      path: root,
+      x: 100,
+      y: 240,
+      width: 1000,
+      height: 400,
+    });
+    for (const [kind, x] of [
+      ["shell", 16],
+      ["changes", 520],
+    ])
+      await change("project.createTile", {
+        projectId,
+        kind,
+        x,
+        y: 96,
+        width: 460,
+        height: 280,
+      });
+    // A proposal that waits for review is drawn over the canvas.
+    const turnId = crypto.randomUUID();
+    await rpc("conversation.start", {
+      ...reference,
+      turnId,
+      prompt: "Suggest a note.",
+      model: "test",
+      anchor: { x: 0, y: 0 },
+      nodeIds: [],
+    });
+    await rpc("conversation.finish", {
+      ...reference,
+      turnId,
+      reply: "Here is one.",
+      operations: [
+        {
+          op: "createText",
+          nodeId: crypto.randomUUID(),
+          artifactId: crypto.randomUUID(),
+          x: 980,
+          y: 680,
+          width: 200,
+          height: 120,
+          text: "Only an idea",
+        },
+      ],
+      status: "complete",
+      error: "",
+    });
+
+    browser = await launchBrowser();
+    const run = (script) => evaluate(browser, script);
+    await browser.send("Browser.setDownloadBehavior", {
+      behavior: "allow",
+      downloadPath: downloads,
+    });
+    // Files arrive late, as they do right after a canvas opens.
+    await browser.send(
+      "Page.addScriptToEvaluateOnNewDocument",
+      {
+        source: `{
+          const real = window.fetch;
+          const held = new Promise((resolve) => (window.releaseFiles = resolve));
+          window.fetch = async (url, options) => {
+            if (String(options?.body).includes('"file.read"')) await held;
+            return real(url, options);
+          };
+        }`,
+      },
+      browser.sessionId,
+    );
+    await browser.send(
+      "Page.navigate",
+      { url: `http://127.0.0.1:${port}/` },
+      browser.sessionId,
+    );
+    await waitFor(
+      browser,
+      `!!document.querySelector('#connection-key')`,
+      "the connection form",
+    );
+    await run(
+      `(() => { const input = document.querySelector('#connection-key'); input.value = ${JSON.stringify(key)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+    );
+    await clickAt(
+      browser,
+      await boxOf(browser, ".connbar button[type='submit']"),
+    );
+    await waitFor(
+      browser,
+      `!!document.querySelector('.home__ready')`,
+      "the connected status",
+    );
+    await openCard(browser, "Content work");
+    await openCard(browser, "Content canvas");
+    await waitFor(
+      browser,
+      `document.body.innerText.includes("Only an idea") && document.querySelectorAll('.svelte-flow__edge-path').length === 1`,
+      "the drawn canvas and the proposal",
+    );
+    await run(
+      `document.querySelector('[aria-label="Expand project"]').click()`,
+    );
+    await waitFor(
+      browser,
+      `!!document.querySelector('.session') && !!document.querySelector('.changes-tile')`,
+      "the project's tiles",
+    );
+    // Colors a waiting terminal and a selected connection show on the canvas.
+    await run(`document.querySelector('.session').classList.add('attention')`);
+    await run(
+      `document.querySelector('.svelte-flow__edge').dispatchEvent(new MouseEvent('click', { bubbles: true }))`,
+    );
+    await waitFor(
+      browser,
+      `!!document.querySelector('.svelte-flow__edge.selected')`,
+      "the selected connection",
+    );
+    await run(`document.querySelector('.file__text').scrollTop = 400`);
+
+    const { save, read } = imageExports(browser, downloads);
+    const saving = save(["svg"], "Content canvas.svg");
+    await waitFor(
+      browser,
+      `document.querySelector('.image-export [type=submit]')?.textContent.trim() === 'Waiting for files…'`,
+      "the export waiting for the files",
+    );
+    await run(`window.releaseFiles()`);
+    const all = await saving;
+    const whole = await read(all);
+    const words = whole.text.join("|");
+    assert.equal(whole.valid, true);
+    assert.ok(!words.includes("Loading preview"), words);
+    // The photo is there without the place it was taken.
+    assert.equal(whole.images.length, 1);
+    const copy = Buffer.from(whole.images[0].split(",")[1], "base64");
+    assert.equal(copy.readUInt16BE(0), 0xffd8, "still a JPEG");
+    assert.ok(!copy.includes("Exif") && !copy.includes("10.3157"));
+    assert.ok(whole.text.includes("This image can't be shown"), words);
+    // Cut or scrolled away text stays out of the file, not only out of sight.
+    assert.match(words, /FIRST words of a line[^|]*…/);
+    assert.ok(!words.includes("LAST"), words);
+    assert.match(words, /row 2\d\./);
+    assert.ok(!words.includes("row 0.") && !words.includes("row 59."), words);
+    // Live tiles show their name and a notice, nothing of what they hold.
+    for (const expected of [
+      "Terminal",
+      "Terminal output is not included",
+      "Changes",
+      "Changes are not included",
+    ])
+      assert.ok(whole.text.includes(expected), `${expected} in ${words}`);
+    assert.ok(!/returns to controls|Start|Refresh/.test(words), words);
+    assert.ok(!words.includes("Only an idea"), "no proposals");
+    // Connections and tiles have their colors at rest.
+    assert.ok(whole.strokes.includes("#b1b1b7"), String(whole.strokes));
+    assert.ok(!whole.strokes.includes("#555555"), String(whole.strokes));
+    assert.ok(!whole.strokes.includes("#b26a00"), String(whole.strokes));
+
+    // A damaged photo does not stop a PNG.
+    const png = await save(["png"], "Content canvas.png");
+    assert.equal(png.subarray(1, 4).toString(), "PNG");
+
+    // A selected project brings its tiles, and nothing else.
+    const selector = (id) => `.svelte-flow__node[data-id="${id}"]`;
+    await clickAt(browser, await boxOf(browser, ".project .legend strong"));
+    const alone = await read(
+      await save(["svg", "selected"], "Content canvas.svg"),
+    );
+    assert.deepEqual(alone.text.slice(1).sort(), [
+      "Changes",
+      "Changes are not included",
+      "Terminal",
+      "Terminal output is not included",
+    ]);
+
+    // Boxed objects bring the connection between them.
+    const main = await run(
+      `(() => { const box = document.querySelector('.svelte-flow').getBoundingClientRect(); return { x: box.x, y: box.y }; })()`,
+    );
+    const at = (x, y) => ({ x: main.x + x, y: main.y + y });
+    await dragBetween(browser, at(80, 80), at(680, 232));
+    await waitFor(
+      browser,
+      `document.querySelectorAll('.svelte-flow__node.selected').length === 2`,
+      "two selected notes",
+    );
+    const some = await read(
+      await save(["svg", "selected"], "Content canvas.svg"),
+    );
+    assert.equal(some.text.length, 2, some.text.join("|"));
+    assert.ok(some.strokes.includes("#b1b1b7"), "their connection");
+    // The heading is the only bold text here, and it has the app's bold font.
+    assert.deepEqual(some.faces, ["font-weight:700"]);
+
+    // Canvas shortcuts wait while the dialog is open, wherever focus is in it.
+    const undo = `document.querySelector('.canvas-nav [aria-label="Undo"]')`;
+    await clickAt(browser, at(900, 100));
+    const from = await boxOf(browser, `${selector(title)} .md-h`);
+    await dragBetween(browser, from, { x: from.x, y: from.y - 40 });
+    await waitFor(browser, `${undo} && !${undo}.disabled`, "a change to undo");
+    const pressUndo = async () => {
+      for (const type of ["keyDown", "keyUp"])
+        await browser.send(
+          "Input.dispatchKeyEvent",
+          {
+            type,
+            key: "z",
+            code: "KeyZ",
+            windowsVirtualKeyCode: 90,
+            modifiers: PRIMARY_MODIFIER,
+          },
+          browser.sessionId,
+        );
+    };
+    const top = async () =>
+      run(`document.querySelector('${selector(title)}').style.transform`);
+    const moved = await top();
+    await clickAt(browser, await boxOf(browser, '[aria-label="Export image"]'));
+    await clickAt(browser, await boxOf(browser, ".modal__titles h1"));
+    await pressUndo();
+    await delay(300);
+    assert.equal(await top(), moved, "the canvas behind the dialog is kept");
+    await run(
+      `[...document.querySelectorAll('.image-export button')].find((button) => button.textContent.trim() === 'Cancel').click()`,
+    );
+    await waitFor(
+      browser,
+      `!document.querySelector('dialog')`,
+      "the closed dialog",
+    );
+    await pressUndo();
+    await waitFor(
+      browser,
+      `document.querySelector('${selector(title)}').style.transform !== ${JSON.stringify(moved)}`,
+      "undo working again",
     );
   } catch (error) {
     if (browser)
