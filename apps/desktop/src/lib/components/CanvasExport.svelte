@@ -3,10 +3,25 @@
   import type { CanvasDocument } from "../editor";
   import { canvasMarkdown, downloadMarkdown } from "../canvas-export";
   import Icon from "./Icon.svelte";
+  import ImageExportDialog from "./ImageExportDialog.svelte";
 
-  // `rail`: icon-only in the activity bar, with messages opening to its right.
-  let { canvas, rail = false }: { canvas: CanvasDocument; rail?: boolean } =
-    $props();
+  interface Props {
+    canvas: CanvasDocument;
+    /** The rendered canvas, which an image export reads. */
+    surface?: HTMLElement;
+    edges?: { id: string; source: string; target: string }[];
+    selectedIds?: string[];
+    /** Icon-only in the activity bar, with messages opening to its right. */
+    rail?: boolean;
+  }
+  let {
+    canvas,
+    surface,
+    edges = [],
+    selectedIds = [],
+    rail = false,
+  }: Props = $props();
+  let choosing = $state(false);
   let busy = $state(false);
   let message = $state("");
   let error = $state("");
@@ -53,6 +68,22 @@
       <span class="label">{busy ? "Exporting…" : "Export Markdown"}</span>
     {/if}
   </button>
+  <button
+    class={rail ? "icon-btn" : "btn btn--soft"}
+    type="button"
+    aria-label="Export image"
+    aria-haspopup="dialog"
+    disabled={busy || !surface}
+    title="Save the canvas or the selected objects as a PNG or SVG image"
+    onclick={() => {
+      message = "";
+      error = "";
+      choosing = true;
+    }}
+  >
+    <Icon name="image" size={rail ? 20 : 18} />
+    {#if !rail}<span class="label">Export image</span>{/if}
+  </button>
   <span id="canvas-export-help" class="sr-only">
     Export full canvas notes as Markdown. Visual and live content is not
     included. Note text is shared as written, including any sensitive text you
@@ -64,9 +95,29 @@
   {#if error}<span class="canvas-export__error" role="alert">{error}</span>{/if}
 </div>
 
+{#if choosing && surface}
+  <ImageExportDialog
+    {canvas}
+    {surface}
+    {edges}
+    {selectedIds}
+    onClose={() => (choosing = false)}
+    onExported={(text) => {
+      choosing = false;
+      message = text;
+    }}
+  />
+{/if}
+
 <style>
   .canvas-export {
     position: relative;
+    display: flex;
+    gap: 0.5rem;
+  }
+  .canvas-export--rail {
+    flex-direction: column;
+    gap: 0.4rem;
   }
   .canvas-export__status,
   .canvas-export__error {

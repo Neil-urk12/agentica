@@ -15,8 +15,13 @@ function literal(text: string): string {
     .replace(/[\\`*_{}[\]()#+.!|~-]/g, "\\$&");
 }
 
-function fileName(title: string): string {
-  let stem = Array.from(title.replace(/\.md$/i, ""))
+/** A safe download name for a canvas title in the given format. */
+export function exportFileName(title: string, extension: string): string {
+  const suffix = `.${extension}`;
+  const bare = title.toLowerCase().endsWith(suffix)
+    ? title.slice(0, -suffix.length)
+    : title;
+  let stem = Array.from(bare)
     .slice(0, 40)
     .join("")
     .replace(/[<>:"/\\|?*]|\p{Cc}/gu, "")
@@ -29,7 +34,7 @@ function fileName(title: string): string {
     )
   )
     stem = `_${stem}`;
-  return `${stem}.md`;
+  return `${stem}${suffix}`;
 }
 
 /** Only placed canvas content is shared, never chat or runtime metadata. */
@@ -96,18 +101,23 @@ export function canvasMarkdown(document: CanvasDocument): MarkdownExport {
     );
   return {
     markdown: sections.join("\n\n") + "\n",
-    filename: fileName(document.canvas.title),
+    filename: exportFileName(document.canvas.title, "md"),
   };
 }
 
 export function downloadMarkdown(file: MarkdownExport): void {
-  const link = document.createElement("a");
-  const url = URL.createObjectURL(
+  downloadFile(
     new Blob([file.markdown], { type: "text/markdown;charset=utf-8" }),
+    file.filename,
   );
+}
+
+export function downloadFile(blob: Blob, filename: string): void {
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(blob);
   try {
     link.href = url;
-    link.download = file.filename;
+    link.download = filename;
     document.body.append(link);
     link.click();
   } finally {
