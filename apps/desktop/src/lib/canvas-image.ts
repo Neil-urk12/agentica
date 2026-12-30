@@ -41,7 +41,8 @@ export interface TextMark extends Rect {
 
 export interface ImageMark extends Rect {
   kind: "image";
-  href: string;
+  /** The picture as a data URL, for an SVG. A PNG paints `source`. */
+  href?: string;
   source: CanvasImageSource;
 }
 

@@ -45,6 +45,8 @@ const LIVE = [
   [".web-preview", ".web-preview__title", "The live page is not included"],
 ] as const;
 
+export type ImageFormat = "png" | "svg";
+
 export interface CaptureOptions {
   /** The rendered canvas. */
   surface: HTMLElement;
@@ -54,6 +56,8 @@ export interface CaptureOptions {
   /** Only these objects and what connects them; everything when absent. */
   only?: string[];
   transparent: boolean;
+  /** A PNG paints pictures as they are; an SVG carries them inside the file. */
+  format: ImageFormat;
 }
 
 /** Page positions to canvas units. */
@@ -67,6 +71,8 @@ interface Space {
 
 /** The visible part of the text box being read. */
 interface Limit {
+  /** Set once the box is scrolled: what is above it no longer shows. */
+  top?: number;
   right: number;
   bottom: number;
   last?: TextMark;
@@ -85,6 +91,11 @@ interface Context {
   limit?: Limit;
   /** Right edge past which a single line ends in an ellipsis. */
   ellipsis?: number;
+  /** Left edge of a box scrolled sideways. */
+  left?: number;
+  /** What the boxes around this content let through. */
+  visible?: Rect;
+  format: ImageFormat;
   decorations: Decoration[];
 }
 
@@ -336,8 +347,22 @@ function readText(node: Text, style: CSSStyleDeclaration, context: Context) {
         // Never split a surrogate pair.
         if (/[\ud800-\udbff]/.test(source[to - 1]!) && to < end) to += 1;
       }
-      const line = source.slice(from, to).trimEnd();
-      const parts = rects(from, from + line.length);
+      let start = from;
+      let stop = from + source.slice(from, to).trimEnd().length;
+      if (context.left !== undefined) {
+        // Scrolled sideways: keep only the characters that show.
+        const edge = context.left;
+        const hidden = (at: number) =>
+          rects(at, at + 1).every(
+            (rect) => map(context.space, rect).x < edge - rect.width / 2,
+          );
+        while (start < stop && hidden(start)) start += 1;
+        while (stop > start && hidden(stop - 1)) stop -= 1;
+        if (start > from && /[\udc00-\udfff]/.test(source[start] ?? ""))
+          start -= 1;
+      }
+      const line = source.slice(start, stop);
+      const parts = rects(start, stop);
       if (parts.length) {
         const left = Math.min(...parts.map((rect) => rect.left));
         const right = Math.max(...parts.map((rect) => rect.right));
@@ -347,6 +372,10 @@ function readText(node: Text, style: CSSStyleDeclaration, context: Context) {
           new DOMRect(left, first.top, right - left, first.height),
         );
         const { limit } = context;
+        if (limit?.top !== undefined && box.y + box.height * 0.2 < limit.top) {
+          from = to;
+          continue;
+        }
         // A line that is cut through is dropped rather than drawn in half.
         if (limit && box.y + box.height * 0.8 > limit.bottom) {
           limit.cut = true;
@@ -376,7 +405,9 @@ function readListMarker(
   if (style.listStyleType === "none" || !list || !color) return;
   const font = fontOf(style);
   const lineHeight = px(style.lineHeight) || font.size * 1.5;
-  if (context.limit && box.y + lineHeight * 0.8 > context.limit.bottom) return;
+  const { limit } = context;
+  if (limit && box.y + lineHeight * 0.8 > limit.bottom) return;
+  if (limit?.top !== undefined && box.y + lineHeight * 0.2 < limit.top) return;
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } =
     measure(font, "x");
   const height = ascent + descent;
@@ -465,6 +496,104 @@ function contain(box: Rect, width: number, height: number): Rect {
     y: box.y + (box.height - shown.height) / 2,
     ...shown,
   };
+}
+
+/** The part of a box that shows. */
+function overlap(box: Rect, visible: Rect | undefined): Rect {
+  if (!visible) return box;
+  const x = Math.max(box.x, visible.x);
+  const y = Math.max(box.y, visible.y);
+  const right = Math.min(box.x + box.width, visible.x + visible.width);
+  const bottom = Math.min(box.y + box.height, visible.y + visible.height);
+  return {
+    x,
+    y,
+    width: Math.max(0, right - x),
+    height: Math.max(0, bottom - y),
+  };
+}
+
+/** Picture pixels kept per canvas unit in an SVG, enough to zoom in on. */
+const EMBED_SCALE = 4;
+
+/**
+ * A photo or a page. An SVG gets a fresh copy of the part that shows, so the
+ * file carries no photo details such as the place it was taken, and nothing
+ * that is cut off on the canvas.
+ */
+function addPicture(
+  context: Context,
+  source: HTMLImageElement | HTMLCanvasElement,
+  size: { width: number; height: number },
+  box: Rect,
+  type: string,
+): void {
+  if (context.format === "png") {
+    context.out.push({ kind: "image", ...box, source });
+    return;
+  }
+  const shown = overlap(box, context.visible);
+  if (!shown.width || !shown.height) return;
+  const scaleX = size.width / box.width;
+  const scaleY = size.height / box.height;
+  const reduce = Math.min(1, EMBED_SCALE / Math.max(scaleX, scaleY));
+  const copy = document.createElement("canvas");
+  copy.width = Math.max(1, Math.round(shown.width * scaleX * reduce));
+  copy.height = Math.max(1, Math.round(shown.height * scaleY * reduce));
+  const pen = copy.getContext("2d");
+  if (!pen) throw new Error("This browser cannot copy pictures.");
+  pen.imageSmoothingQuality = "high";
+  pen.drawImage(
+    source,
+    (shown.x - box.x) * scaleX,
+    (shown.y - box.y) * scaleY,
+    shown.width * scaleX,
+    shown.height * scaleY,
+    0,
+    0,
+    copy.width,
+    copy.height,
+  );
+  context.out.push({
+    kind: "image",
+    ...shown,
+    source: copy,
+    href: copy.toDataURL(type, 0.92),
+  });
+}
+
+function readImage(
+  image: HTMLImageElement,
+  style: CSSStyleDeclaration,
+  box: Rect,
+  context: Context,
+): void {
+  if (!image.complete || !image.src.startsWith("data:")) return;
+  const size = { width: image.naturalWidth, height: image.naturalHeight };
+  // A damaged file, or a type this browser cannot open. Painting it would fail.
+  if (!size.width || !size.height) {
+    centeredText(context, style, "This image can't be shown", box);
+    return;
+  }
+  const at =
+    style.objectFit === "contain" ? contain(box, size.width, size.height) : box;
+  const type = /^data:([^;,]+)/.exec(image.src)?.[1];
+  // A drawing stays a drawing, so it is sharp at any size.
+  if (type === "image/svg+xml")
+    context.out.push({
+      kind: "image",
+      ...at,
+      source: image,
+      href: image.src,
+    });
+  else
+    addPicture(
+      context,
+      image,
+      size,
+      at,
+      type === "image/jpeg" ? type : "image/png",
+    );
 }
 
 function centeredText(
@@ -590,6 +719,8 @@ function readFrame(element: HTMLIFrameElement, box: Rect, context: Context) {
     space: { left: 0, top: 0, scale: 1 / scale, x: box.x, y: box.y },
     out: [],
     decorations: [],
+    format: context.format,
+    visible: overlap(box, context.visible),
     limit: { right: box.x + box.width, bottom: box.y + box.height, cut: false },
   };
   walk(body, inner);
@@ -638,30 +769,13 @@ function walk(element: Element, parent: Context): void {
     )
       readBox(style, piece, context.out);
   if (tag === "IMG") {
-    const image = element as HTMLImageElement;
-    // A damaged file, or a type this browser cannot open. Painting it would fail.
-    if (image.complete && !image.naturalWidth)
-      centeredText(context, style, "This image can't be shown", box);
-    else if (image.complete && image.src.startsWith("data:"))
-      context.out.push({
-        kind: "image",
-        ...(style.objectFit === "contain"
-          ? contain(box, image.naturalWidth, image.naturalHeight)
-          : box),
-        href: image.src,
-        source: image,
-      });
+    readImage(element as HTMLImageElement, style, box, context);
     return finish();
   }
   if (tag === "CANVAS") {
     const canvas = element as HTMLCanvasElement;
-    if (canvas.width && canvas.height)
-      context.out.push({
-        kind: "image",
-        ...box,
-        href: canvas.toDataURL("image/png"),
-        source: canvas,
-      });
+    if (canvas.width && canvas.height && box.width && box.height)
+      addPicture(context, canvas, canvas, box, "image/png");
     return finish();
   }
   if (tag === "IFRAME") {
@@ -770,8 +884,15 @@ function walk(element: Element, parent: Context): void {
       alpha: 1,
       marks: [],
     };
+    context.visible = overlap(inner, parent.visible);
+    if (element.scrollLeft > 0)
+      context.left = Math.max(inner.x, parent.left ?? -Infinity);
     if (taller)
       context.limit = {
+        top:
+          element.scrollTop > 0
+            ? Math.max(inner.y, parent.limit?.top ?? -Infinity)
+            : parent.limit?.top,
         right: inner.x + inner.width - px(style.paddingRight),
         bottom: Math.min(
           inner.y + inner.height,
@@ -779,8 +900,12 @@ function walk(element: Element, parent: Context): void {
         ),
         cut: false,
       };
-    if (wider && style.textOverflow === "ellipsis")
-      context.ellipsis = inner.x + inner.width;
+    // A long line of code ends like a cut note, and the rest is left out.
+    if (wider)
+      context.ellipsis = Math.min(
+        inner.x + inner.width,
+        parent.ellipsis ?? Infinity,
+      );
   }
   const inside = group ? { ...context, out: group.marks } : context;
   for (const child of Array.from(element.childNodes))
@@ -873,7 +998,14 @@ function readEdge(edge: Element, out: Mark[]): Rect | undefined {
  * is nothing to show. Synchronous, so later edits cannot change the picture.
  */
 export function captureCanvas(options: CaptureOptions): CanvasPicture | null {
-  const { surface, document: source, edges, only, transparent } = options;
+  const {
+    surface,
+    document: source,
+    edges,
+    only,
+    transparent,
+    format,
+  } = options;
   const viewport = surface.querySelector<HTMLElement>(".svelte-flow__viewport");
   if (!viewport) return null;
   const origin = viewport.getBoundingClientRect();
@@ -889,7 +1021,12 @@ export function captureCanvas(options: CaptureOptions): CanvasPicture | null {
     !id.startsWith("preview-") && (!chosen || chosen.has(id));
   const boxes: Rect[] = [];
   const marks: Mark[] = [];
-  const context = (out: Mark[]): Context => ({ space, out, decorations: [] });
+  const context = (out: Mark[]): Context => ({
+    space,
+    out,
+    decorations: [],
+    format,
+  });
 
   const members = groupMembers(source.nodes);
   for (const element of Array.from(
@@ -978,8 +1115,6 @@ async function usedFonts(marks: Mark[]) {
       })),
   );
 }
-
-export type ImageFormat = "png" | "svg";
 
 /** `reduced` is the share of full size a very large PNG was scaled to. */
 export async function encodePicture(

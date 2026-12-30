@@ -83,6 +83,7 @@
         edges,
         only: only === "selected" ? selectedIds : undefined,
         transparent: background === "transparent",
+        format,
       });
       if (!picture) {
         error = "There is nothing to export yet. Add something to the canvas.";
