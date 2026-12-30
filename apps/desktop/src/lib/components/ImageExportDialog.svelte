@@ -3,6 +3,7 @@
   import {
     captureCanvas,
     encodePicture,
+    loadingFiles,
     type ImageFormat,
   } from "../canvas-capture";
   import { downloadFile, exportFileName } from "../canvas-export";
@@ -25,6 +26,7 @@
   let format = $state<ImageFormat>("png");
   let background = $state<"canvas" | "transparent">("canvas");
   let busy = $state(false);
+  let waiting = $state(0);
   let error = $state("");
 
   const choices = $derived([
@@ -71,29 +73,44 @@
     },
   ]);
 
+  /** Longest wait for file previews, in milliseconds. */
+  const FILE_WAIT = 10_000;
+
   async function save() {
     if (busy) return;
     busy = true;
     error = "";
     try {
-      // Read before awaiting, so later edits cannot change this image.
-      const picture = captureCanvas({
+      const options = {
         surface,
         document: canvas,
         edges,
         only: only === "selected" ? selectedIds : undefined,
         transparent: background === "transparent",
         format,
-      });
+      };
+      // Files load after the canvas opens. Give their previews a moment.
+      const patience = Date.now() + FILE_WAIT;
+      while ((waiting = loadingFiles(options)) && Date.now() < patience)
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      // Read in one go from here, so later changes cannot alter this image.
+      const picture = captureCanvas(options);
       if (!picture) {
         error = "There is nothing to export yet. Add something to the canvas.";
         return;
       }
       const { blob, reduced } = await encodePicture(picture, format);
       const name = exportFileName(canvas.canvas.title, format);
-      const note = reduced
-        ? ` It is very large, so the PNG was scaled to ${Math.max(1, Math.round(reduced * 100))}%. SVG keeps every detail.`
-        : "";
+      const missing =
+        waiting === 1
+          ? " 1 file was still loading, so its preview is missing. Export again to include it."
+          : waiting
+            ? ` ${waiting} files were still loading, so their previews are missing. Export again to include them.`
+            : "";
+      const note =
+        (reduced
+          ? ` It is very large, so the PNG was scaled to ${Math.max(1, Math.round(reduced * 100))}%. SVG keeps every detail.`
+          : "") + missing;
       if (isTauri()) {
         const saved = await invoke<boolean>("export_image", {
           data: bytesToBase64(new Uint8Array(await blob.arrayBuffer())),
@@ -110,6 +127,7 @@
       error = `Export failed: ${reason}. Your canvas is unchanged; try again.`;
     } finally {
       busy = false;
+      waiting = 0;
     }
   }
 </script>
@@ -163,7 +181,11 @@
         onclick={onClose}>Cancel</button
       >
       <button class="btn btn--primary" type="submit" disabled={busy}
-        >{busy ? "Exporting…" : "Export"}</button
+        >{waiting
+          ? "Waiting for files…"
+          : busy
+            ? "Exporting…"
+            : "Export"}</button
       >
     </div>
   </form>

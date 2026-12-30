@@ -166,6 +166,7 @@
   class:preview={data.preview}
   class:handles-hidden={!data.connectable}
   class:file--bare={kind === "image"}
+  aria-busy={loading}
 >
   <Handle type="target" position={Position.Top} />
   <div class="card-head file__head">
