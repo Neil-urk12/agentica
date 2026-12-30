@@ -67,6 +67,7 @@ function appHandler(apple, overrides = {}) {
   const scope = {
     settingsOpen: false,
     shortcutsOpen: false,
+    imageExportOpen: false,
     reader: null,
     projectDialog: null,
     removal: null,
@@ -138,6 +139,7 @@ test("the canvas opens the cheat sheet, but not over a dialog, a text field or a
         [{}, inside("[data-terminal]"), false],
         [{}, inside("[data-terminal-controls]"), true],
         [{ settingsOpen: true }, {}, false],
+        [{ imageExportOpen: true }, {}, false],
         [{ deleteConfirm: ["note"] }, {}, false],
         [{ stage: "canvas" }, {}, false],
         [{ editorState: { document: null, busy: false } }, {}, false],
@@ -149,6 +151,15 @@ test("the canvas opens the cheat sheet, but not over a dialog, a text field or a
       }
     }
   }
+});
+
+test("undo and delete leave the canvas alone behind the image dialog", () => {
+  for (const { apple, mod } of platforms)
+    for (const event of [key("z", mod), key("Delete"), key("v")]) {
+      assert.notDeepEqual(appHandler(apple).press(event).calls, []);
+      const app = appHandler(apple, { imageExportOpen: true });
+      assert.deepEqual(app.press(event).calls, []);
+    }
 });
 
 test("Ctrl+F or Cmd+F searches the canvas, but leaves text fields and terminals their own find", () => {
@@ -164,6 +175,7 @@ test("Ctrl+F or Cmd+F searches the canvas, but leaves text fields and terminals 
       [{}, { typing: true }, false],
       [{}, inside("[data-terminal]"), false],
       [{ settingsOpen: true }, {}, false],
+      [{ imageExportOpen: true }, {}, false],
       [{ stage: "canvas" }, {}, false],
       [{ editorState: { document: null, busy: false } }, {}, false],
     ]) {
