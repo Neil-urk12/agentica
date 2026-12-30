@@ -79,7 +79,7 @@ export function searchItems(
     CanvasDocument,
     "nodes" | "artifacts" | "projectGroups" | "sessionTiles"
   >,
-  /** The tile's name, and the text its terminal holds. */
+  /** The tile's name, and the text its terminal holds, both folded. */
   tileTexts: (tile: SessionTile) => string[],
 ): SearchItem[] {
   const artifacts = new Map(
@@ -98,7 +98,7 @@ export function searchItems(
     ...document.sessionTiles.map((tile): SearchItem => ({
       id: tile.id,
       type: "session",
-      texts: tileTexts(tile).map(foldText),
+      texts: tileTexts(tile),
     })),
   ];
 }

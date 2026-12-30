@@ -4,6 +4,7 @@ import { test } from "vitest";
 import {
   SEARCH_TYPES,
   findMatches,
+  foldText,
   isSearchShortcut,
   searchItems,
   stepMatch,
@@ -46,9 +47,10 @@ const canvas = {
   ],
 };
 const tileTexts = (tile) =>
-  tile.kind === "shell"
+  (tile.kind === "shell"
     ? ["Terminal", "$ npm test\nLogin test failed\n"]
-    : ["Changes"];
+    : ["Changes"]
+  ).map(foldText);
 const find = (query, type = "all", document = canvas) =>
   findMatches(searchItems(document, tileTexts), query, type);
 
