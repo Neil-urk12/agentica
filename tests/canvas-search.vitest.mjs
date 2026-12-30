@@ -70,6 +70,26 @@ test("search ignores case, spacing, line breaks and how accents are stored", () 
   assert.deepEqual(find("txt function"), []);
 });
 
+test("search ignores case where it changes a letter's shape or length", () => {
+  for (const [query, text] of [
+    ["STRASSE", "Hauptstraße 5"],
+    ["straße", "HAUPTSTRASSE 5"],
+    ["istanbul", "İstanbul"],
+    ["İSTANBUL", "istanbul"],
+    // While typing, "ΘΕΣ" ends in a sigma that is not final in the text.
+    ["ΘΕΣ", "Θεσσαλονίκη"],
+    ["ΟΔΟΣ", "οδός".normalize("NFD").replace(/\u0301/g, "")],
+  ])
+    assert.deepEqual(
+      find(query, "note", {
+        ...canvas,
+        artifacts: [{ id: "a1", type: "text", text }],
+      }),
+      ["n1"],
+      `${query} in ${text}`,
+    );
+});
+
 test("the type filter narrows a search, or lists a type on its own", () => {
   assert.deepEqual(find("login", "drawing"), ["n4"]);
   assert.deepEqual(find("login", "file"), []);
