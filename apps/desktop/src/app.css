@@ -3440,8 +3440,10 @@ span.card-more {
   max-height: 16rem;
 }
 
-/* Rings keep their thickness on screen, so matches show when zoomed out. */
-.svelte-flow__node.search-match::after {
+/* Rings keep their thickness on screen, so matches show when zoomed out. Text
+   draws its own, since a task card may grow past the node box. */
+.svelte-flow__node.search-match:not(.svelte-flow__node-text)::after,
+.svelte-flow__node-text.search-match .canvas-text::after {
   --ring: calc(2px / var(--zoom, 1));
   content: "";
   position: absolute;
@@ -3451,7 +3453,8 @@ span.card-more {
   pointer-events: none;
 }
 
-.svelte-flow__node.search-match--current::after {
+.svelte-flow__node.search-match--current:not(.svelte-flow__node-text)::after,
+.svelte-flow__node-text.search-match--current .canvas-text::after {
   --ring: calc(4px / var(--zoom, 1));
   box-shadow: 0 0 0 calc(4px / var(--zoom, 1))
     color-mix(in srgb, var(--found) 30%, transparent);
