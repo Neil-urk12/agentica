@@ -440,6 +440,12 @@
       )
       .map((n) => n.id),
   );
+  /** An image can also show projects and their tiles, unlike a prompt. */
+  const exportIds = $derived(
+    nodes
+      .filter((n) => n.selected && !n.hidden && !n.id.startsWith("preview-"))
+      .map((n) => n.id),
+  );
   const contextIds = $derived(
     selectedIds.filter(
       (id) => nodes.find((node) => node.id === id)?.type !== "web-preview",
@@ -3596,7 +3602,7 @@
               canvas={editorState.document}
               surface={canvasEl}
               {edges}
-              {selectedIds}
+              selectedIds={exportIds}
               bind:choosing={imageExportOpen}
             />
           {/if}
@@ -3824,7 +3830,7 @@
                 canvas={editorState.document}
                 surface={canvasEl}
                 {edges}
-                {selectedIds}
+                selectedIds={exportIds}
                 bind:choosing={imageExportOpen}
                 rail
               />
