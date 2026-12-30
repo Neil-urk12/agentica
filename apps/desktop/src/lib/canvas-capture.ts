@@ -639,7 +639,10 @@ function walk(element: Element, parent: Context): void {
       readBox(style, piece, context.out);
   if (tag === "IMG") {
     const image = element as HTMLImageElement;
-    if (image.complete && image.src.startsWith("data:"))
+    // A damaged file, or a type this browser cannot open. Painting it would fail.
+    if (image.complete && !image.naturalWidth)
+      centeredText(context, style, "This image can't be shown", box);
+    else if (image.complete && image.src.startsWith("data:"))
       context.out.push({
         kind: "image",
         ...(style.objectFit === "contain"
