@@ -702,10 +702,38 @@ test("terminal output reads as text, with wrapped rows joined into their line", 
       getLine: (row) =>
         rows[row] && {
           isWrapped: rows[row].isWrapped,
+          length: rows[row].text.length,
+          getCell: () => undefined,
           translateToString: (trim) =>
             trim ? rows[row].text.trimEnd() : rows[row].text,
         },
     },
   };
   assert.equal(manager.output(owner(1)), "$ npm test\na long line goes on\n\n");
+});
+
+test("double-width text that wraps in a terminal reads as one word", async (t) => {
+  const statuses = [status(1)];
+  const { manager } = setup(t, statuses);
+  await manager.reconcile(workspaceId, document(statuses));
+  const [entry] = manager.entries.values();
+  const { Terminal: RealTerminal } = await vi.importActual(
+    "../apps/desktop/node_modules/@xterm/xterm",
+  );
+  const show = async (text, cols) => {
+    const terminal = new RealTerminal({
+      cols,
+      rows: 6,
+      allowProposedApi: true,
+    });
+    await new Promise((resolve) => terminal.write(text, resolve));
+    entry.terminal.buffer = terminal.buffer;
+    return manager.output(owner(1)).trimEnd();
+  };
+  // Nine columns hold four such characters and leave one cell empty.
+  assert.equal(await show("日本語検索エンジン", 9), "日本語検索エンジン");
+  assert.equal(await show("日本語検索エンジン", 8), "日本語検索エンジン");
+  // Typed spaces at the end of a row stay.
+  assert.equal(await show("日本語検 索エンジン", 9), "日本語検 索エンジン");
+  assert.equal(await show("abcdefgh ijk", 9), "abcdefgh ijk");
 });
