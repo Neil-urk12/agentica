@@ -12,6 +12,8 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-31
+
 ### Canvas image export (2026-12-30)
 
 - Added: **Export image** saves the whole canvas or the selected objects as a
