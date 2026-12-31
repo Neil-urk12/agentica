@@ -121,9 +121,15 @@ The page SHALL use the desktop app's light and dark color tokens and its dot gri
 
 ### Requirement: Accurate product claims
 
-Page copy SHALL describe only implemented behavior and SHALL distinguish anything planned. It SHALL state that terminal and Codex tiles run on Linux only, that Send pastes a task into a Codex tile without pressing Enter, that task status reports only facts, that proposed changes apply only when the user chooses Apply, and that model requests go only to the configured provider. Download actions SHALL point to GitHub Releases and be labelled pre-release.
+Page copy SHALL describe only implemented behavior and SHALL distinguish anything planned. It SHALL state that terminal and Codex tiles run on Linux, Windows, and macOS and have been validated only on Linux, that the macOS build is for Apple Silicon and is not notarized, that Send pastes a task into a Codex tile without pressing Enter, that task status reports only facts, that proposed changes apply only when the user chooses Apply, and that model requests go only to the configured provider. Download actions SHALL point to GitHub Releases and be labelled pre-release.
 
 #### Scenario: Platform detection
 
 - **WHEN** a Windows visitor opens the page
-- **THEN** the download action names Windows and the page still states that terminal and Codex tiles require Linux
+- **THEN** the download action names Windows and downloads the Windows installer
+
+#### Scenario: macOS visitor
+
+- **WHEN** a macOS visitor opens the page
+- **THEN** the download action offers the Apple Silicon disk image
+- **AND** the page says macOS blocks the app the first time and links to the steps for opening it

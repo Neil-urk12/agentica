@@ -619,10 +619,13 @@ Allow cargo test? <span class="y">(y/n)</span></pre>
                 </p>
                 <p>
                   When a session rings the bell or exits, its tile gets an amber
-                  ring and a Waiting for you strip. Ctrl+J lists everything
-                  waiting.
+                  ring and a Waiting for you strip. Ctrl+J (⌘J on macOS) lists
+                  everything waiting.
                 </p>
-                <p class="fine">Terminal and Codex tiles run on Linux today.</p>
+                <p class="fine">
+                  Terminal and Codex tiles run on Linux, Windows, and macOS.
+                  They have been tested end to end only on Linux so far.
+                </p>
               </div>
             </section>
 
@@ -769,8 +772,9 @@ Allow cargo test? <span class="y">(y/n)</span></pre>
                     account and no server. Canvases stay in SQLite on your disk.
                   </p>
                   <p class="fine">
-                    The canvas runs on Linux, macOS, and Windows. Terminal and
-                    Codex tiles need Linux for now. MIT licensed.
+                    Runs on Linux, Windows, and macOS (Apple Silicon), terminal
+                    and Codex tiles included. Tested most on Linux. MIT
+                    licensed.
                   </p>
                   <a
                     class="btn btn--primary btn--hero"
@@ -879,7 +883,7 @@ Allow cargo test? <span class="y">(y/n)</span></pre>
                         />
                       </svg>
                       <span class="platform__name">macOS</span>
-                      <span class="platform__meta">build from source</span>
+                      <span class="platform__meta">Apple Silicon</span>
                     </button>
                     <button
                       class="platform"
@@ -904,8 +908,15 @@ Allow cargo test? <span class="y">(y/n)</span></pre>
                   <div class="source" data-files hidden>
                     <p class="source__head" data-files-title></p>
                     <ul class="files" data-files-list></ul>
-                    <p class="source__note" data-files-empty hidden>
-                      No macOS build yet. Build it from source below.
+                    <p class="source__note" data-files-macos hidden>
+                      Needs an M1 or later; Intel Macs aren’t supported. The app
+                      isn’t notarized, so macOS blocks it the first time.
+                      <a
+                        href="https://github.com/Neil-urk12/agentica/blob/main/docs/running.md#installing-on-macos"
+                        target="_blank"
+                        rel="noreferrer"
+                        >How to open it</a
+                      >
                     </p>
                     <template data-file-template>
                       <li>
@@ -930,9 +941,7 @@ Allow cargo test? <span class="y">(y/n)</span></pre>
                   </div>
 
                   <div class="source">
-                    <p class="source__head">
-                      Or build it from source <span>needed on macOS</span>
-                    </p>
+                    <p class="source__head">Or build it from source</p>
                     <div class="source__block">
                       <code>pnpm install --frozen-lockfile</code>
                       <button

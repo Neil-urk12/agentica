@@ -32,22 +32,27 @@ const RELEASES = "https://github.com/Neil-urk12/agentica/releases";
 const asset = (name: string) => `${RELEASES}/download/${TAG}/${name}`;
 
 const SETUP = `agentica-${TAG}-windows-x64-setup.exe`;
+const DMG = `agentica-${TAG}-macos-arm64.dmg`;
 const DEB = `agentica-${TAG}-linux-amd64.deb`;
 const RPM = `agentica-${TAG}-linux-x86_64.rpm`;
 const APPIMAGE = `agentica-${TAG}-linux-x86_64.AppImage`;
 
 type Installer = {
   /** First file is the recommended one the main button downloads. */
-  files: { title: string; format: string; url: string }[];
+  files: { title: string; format: string; arch: string; url: string }[];
   /** One-line install commands; index.html has a block for each slot. */
   commands: { label: string; command: string }[];
 };
 
-// No macOS build yet: macOS falls back to the releases page and building from source.
-const INSTALLERS: Partial<Record<PlatformId, Installer>> = {
+const INSTALLERS: Record<PlatformId, Installer> = {
   windows: {
     files: [
-      { title: "Windows 10 and 11", format: "setup.exe", url: asset(SETUP) },
+      {
+        title: "Windows 10 and 11",
+        format: "setup.exe",
+        arch: "x64",
+        url: asset(SETUP),
+      },
     ],
     commands: [
       {
@@ -56,13 +61,35 @@ const INSTALLERS: Partial<Record<PlatformId, Installer>> = {
       },
     ],
   },
+  macos: {
+    files: [
+      {
+        title: "Apple Silicon Macs",
+        format: ".dmg",
+        arch: "arm64",
+        url: asset(DMG),
+      },
+    ],
+    commands: [],
+  },
   linux: {
     files: [
-      { title: "Debian, Ubuntu", format: ".deb", url: asset(DEB) },
-      { title: "Fedora, RHEL, openSUSE", format: ".rpm", url: asset(RPM) },
+      {
+        title: "Debian, Ubuntu",
+        format: ".deb",
+        arch: "x64",
+        url: asset(DEB),
+      },
+      {
+        title: "Fedora, RHEL, openSUSE",
+        format: ".rpm",
+        arch: "x64",
+        url: asset(RPM),
+      },
       {
         title: "Any distro, portable",
         format: "AppImage",
+        arch: "x64",
         url: asset(APPIMAGE),
       },
     ],
@@ -166,7 +193,7 @@ const downloadLink = document.querySelector<HTMLAnchorElement>(
 const filesSection = document.querySelector<HTMLElement>("[data-files]");
 const filesTitle = document.querySelector<HTMLElement>("[data-files-title]");
 const filesList = document.querySelector<HTMLElement>("[data-files-list]");
-const filesEmpty = document.querySelector<HTMLElement>("[data-files-empty]");
+const macosNote = document.querySelector<HTMLElement>("[data-files-macos]");
 const fileTemplate = document.querySelector<HTMLTemplateElement>(
   "[data-file-template]",
 );
@@ -183,7 +210,8 @@ function fileRow(file: Installer["files"][number]): Node {
   const row = fileTemplate!.content.cloneNode(true) as DocumentFragment;
   row.querySelector("a")!.href = file.url;
   row.querySelector("[data-file-title]")!.textContent = file.title;
-  row.querySelector("[data-file-format]")!.textContent = `${file.format} · x64`;
+  row.querySelector("[data-file-format]")!.textContent =
+    `${file.format} · ${file.arch}`;
   return row;
 }
 
@@ -204,11 +232,9 @@ function renderPlatform(platform: PlatformId | null) {
 
   const installer = platform ? INSTALLERS[platform] : undefined;
   const primary = installer?.files[0];
-  const label = !platform
-    ? "Download for desktop"
-    : primary
-      ? `Download for ${PLATFORMS[platform]}`
-      : "See all releases";
+  const label = platform
+    ? `Download for ${PLATFORMS[platform]}`
+    : "Download for desktop";
 
   for (const element of downloadLabels) element.textContent = label;
   // The hero button scrolls here; only the download section's button fetches the file.
@@ -220,16 +246,16 @@ function renderPlatform(platform: PlatformId | null) {
     }
   }
 
-  if (filesSection && filesTitle && filesList && filesEmpty) {
+  if (filesSection && filesTitle && filesList && macosNote) {
     filesSection.hidden = !platform;
     filesTitle.textContent = platform
       ? `Downloads for ${PLATFORMS[platform]}`
       : "";
     filesList.replaceChildren(...(installer?.files ?? []).map(fileRow));
-    filesEmpty.hidden = Boolean(installer);
+    macosNote.hidden = platform !== "macos";
   }
 
-  if (installSection) installSection.hidden = !installer;
+  if (installSection) installSection.hidden = !installer?.commands.length;
   installBlocks.forEach((block, index) => {
     const entry = installer?.commands[index];
     block.hidden = !entry;
