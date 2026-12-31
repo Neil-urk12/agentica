@@ -3430,7 +3430,9 @@ wait
       "the task without its removed agent",
     );
     // Without session tiles the control is gone and the queue shortcut opens nothing.
-    const openProject = `document.querySelector('.topbar__actions [title="Open project"]').getBoundingClientRect().left`;
+    // The position is read once the fonts are in, because the pill beside the
+    // button changes width when its font arrives.
+    const openProject = `document.fonts.ready.then(() => document.querySelector('.topbar__actions [title="Open project"]').getBoundingClientRect().left)`;
     assert.equal(await run(`!!document.querySelector('.waiting')`), false);
     await run(`document.activeElement?.blur()`);
     for (const type of ["keyDown", "keyUp"])
