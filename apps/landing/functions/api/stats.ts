@@ -15,16 +15,19 @@ interface Context {
 const REPO = "https://api.github.com/repos/Neil-urk12/agentica";
 const DAY = 86_400_000;
 
+// These messages are logged, so they must never hold upstream or private text.
+class StatsError extends Error {}
+
 function count(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    throw new Error("Invalid count");
+    throw new StatsError("Invalid count");
   }
   return value;
 }
 
 function integer(value: unknown): number {
   const result = count(value);
-  if (!Number.isSafeInteger(result)) throw new Error("Invalid integer");
+  if (!Number.isSafeInteger(result)) throw new StatsError("Invalid integer");
   return result;
 }
 
@@ -36,7 +39,7 @@ async function visits(env: Env, from: string, to: string, signal: AbortSignal) {
     CF_WEB_ANALYTICS_HOSTNAME: host,
   } = env;
   if (!token || !account || !site || !host)
-    throw new Error("Missing analytics configuration");
+    throw new StatsError("Missing analytics configuration");
   // No path/visitor dimensions: at most 31 UTC date groups cover the verified 93-day query limit.
   const query = `query Visits($account: string!, $filter: AccountRumPageloadEventsAdaptiveGroupsFilter_InputObject!) {
     viewer { accounts(filter: {accountTag: $account}) {
@@ -45,7 +48,8 @@ async function visits(env: Env, from: string, to: string, signal: AbortSignal) {
       }
     } }
   }`;
-  // "manual" plus the ok check rejects redirects; Workers throws on "error".
+  // "manual" plus the ok check rejects redirects. Workers throws on "error"
+  // before compatibility date 2026-12-22 unless fetch_redirect_error is set.
   const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
     method: "POST",
     signal,
@@ -67,7 +71,8 @@ async function visits(env: Env, from: string, to: string, signal: AbortSignal) {
       },
     }),
   });
-  if (!response.ok) throw new Error("Analytics rejected");
+  if (!response.ok)
+    throw new StatsError(`Analytics rejected with ${response.status}`);
   const body = (await response.json()) as {
     errors?: unknown;
     data?: {
@@ -82,14 +87,14 @@ async function visits(env: Env, from: string, to: string, signal: AbortSignal) {
     body.errors != null &&
     (!Array.isArray(body.errors) || body.errors.length)
   ) {
-    throw new Error("Analytics errors");
+    throw new StatsError("Analytics errors");
   }
   const accounts = body.data?.viewer?.accounts;
   if (!Array.isArray(accounts) || accounts.length !== 1)
-    throw new Error("Invalid account response");
+    throw new StatsError("Invalid account response");
   const groups = accounts[0]?.rumPageloadEventsAdaptiveGroups;
   if (!Array.isArray(groups) || groups.length >= 10000)
-    throw new Error("Incomplete analytics");
+    throw new StatsError("Incomplete analytics");
   return integer(
     Math.round(
       groups.reduce((sum, group) => sum + count(group.sum?.visits), 0),
@@ -118,16 +123,21 @@ async function* pages(
           : {}),
       },
     });
-    if (!response.ok) throw new Error("GitHub rejected");
+    if (!response.ok) {
+      const limited = response.headers.get("X-RateLimit-Remaining") === "0";
+      throw new StatsError(
+        `GitHub rejected with ${response.status}${limited ? ", rate limit reached" : ""}`,
+      );
+    }
     const rows: unknown = await response.json();
     if (!Array.isArray(rows) || rows.length > 100)
-      throw new Error("Invalid GitHub page");
+      throw new StatsError("Invalid GitHub page");
     let next = false;
     const links = response.headers.get("Link");
     if (links) {
       for (const link of links.split(",")) {
         const match = link.trim().match(/^<([^>]+)>;\s*rel="([^"]+)"$/);
-        if (!match) throw new Error("Invalid pagination");
+        if (!match) throw new StatsError("Invalid pagination");
         if (match[2] !== "next") continue;
         const target = new URL(match[1]!);
         // Never send a server credential to a URL supplied by an upstream response.
@@ -141,7 +151,7 @@ async function* pages(
           target.searchParams.get("per_page") !== "100" ||
           target.searchParams.get("page") !== String(page + 1)
         ) {
-          throw new Error("Invalid next page");
+          throw new StatsError("Invalid next page");
         }
         next = true;
       }
@@ -160,7 +170,7 @@ async function downloads(env: Env, signal: AbortSignal) {
     for (const row of rows) {
       const release = row as { id?: unknown; draft?: unknown } | null;
       if (!release || typeof release.draft !== "boolean")
-        throw new Error("Invalid release");
+        throw new StatsError("Invalid release");
       const id = integer(release.id);
       if (release.draft || releases.has(id)) continue;
       releases.add(id);
@@ -170,7 +180,7 @@ async function downloads(env: Env, signal: AbortSignal) {
             id?: unknown;
             download_count?: unknown;
           } | null;
-          if (!asset) throw new Error("Invalid asset");
+          if (!asset) throw new StatsError("Invalid asset");
           const assetId = integer(asset.id);
           const value = integer(asset.download_count);
           if (assets.has(assetId)) continue;
@@ -184,6 +194,7 @@ async function downloads(env: Env, signal: AbortSignal) {
 }
 
 async function source(
+  name: string,
   read: (signal: AbortSignal) => Promise<number>,
 ): Promise<number | null> {
   const controller = new AbortController();
@@ -194,11 +205,19 @@ async function source(
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
-          reject(new Error("Source timeout"));
+          reject(new StatsError("Source timeout"));
         }, 5000);
       }),
     ]);
-  } catch {
+  } catch (error) {
+    // Other errors can quote a header or a response body, so log only their type.
+    const reason =
+      error instanceof StatsError
+        ? error.message
+        : error instanceof Error
+          ? error.name
+          : "Unknown error";
+    console.error(`Landing stats: ${name} unavailable: ${reason}`);
     return null;
   } finally {
     clearTimeout(timer!);
@@ -214,12 +233,21 @@ export async function onRequest(context: Context): Promise<Response> {
   const cache = (caches as CacheStorage & { default: Cache }).default;
   const cached = await cache.match(key);
   if (cached) return cached;
+  const downloadsKey = new Request(`${url.origin}/api/stats/downloads`);
+  let reused = false;
   const now = new Date();
   const updatedAt = now.toISOString();
   const visitsFrom = new Date(now.getTime() - 30 * DAY).toISOString();
   const [visitCount, downloadCount] = await Promise.all([
-    source((signal) => visits(context.env, visitsFrom, updatedAt, signal)),
-    source((signal) => downloads(context.env, signal)),
+    source("visits", (signal) =>
+      visits(context.env, visitsFrom, updatedAt, signal),
+    ),
+    source("downloads", async (signal) => {
+      const saved = await cache.match(downloadsKey);
+      if (!saved) return downloads(context.env, signal);
+      reused = true;
+      return integer(await saved.json());
+    }),
   ]);
   const ttl = visitCount !== null && downloadCount !== null ? 900 : 60;
   const response = Response.json(
@@ -233,5 +261,17 @@ export async function onRequest(context: Context): Promise<Response> {
     { headers: { "Cache-Control": `public, max-age=${ttl}` } },
   );
   context.waitUntil(cache.put(key, response.clone()));
+  // A partial answer expires after a minute; keep its download count for the
+  // full period so missing visits don't make every retry ask GitHub again.
+  if (visitCount === null && downloadCount !== null && !reused) {
+    context.waitUntil(
+      cache.put(
+        downloadsKey,
+        Response.json(downloadCount, {
+          headers: { "Cache-Control": "public, max-age=900" },
+        }),
+      ),
+    );
+  }
   return response;
 }
