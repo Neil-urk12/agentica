@@ -39,7 +39,7 @@ The statistics service SHALL query visits for the configured production site ove
 
 ### Requirement: Protected and cached statistics endpoint
 
-The site SHALL expose a read-only, same-origin `GET /api/stats` Pages Function. Upstream credentials SHALL stay server-side. The endpoint SHALL return only independently nullable visits/download counts and their reporting and snapshot timestamps. Counts SHALL be nonnegative safe integers when available. The server SHALL fix the upstream site, repository, and reporting interval; caller parameters SHALL NOT broaden or change these queries. Only the statistics route SHALL invoke the function. Complete snapshots SHALL use a real edge cache for 15 minutes and unavailable or partial snapshots for one minute, under a canonical key unaffected by caller query parameters. A cache hit SHALL preserve the original snapshot timestamps.
+The site SHALL expose a read-only, same-origin `GET /api/stats` Pages Function. Upstream credentials SHALL stay server-side. The endpoint SHALL return only independently nullable visits/download counts and their reporting and snapshot timestamps. Counts SHALL be nonnegative safe integers when available. The server SHALL fix the upstream site, repository, and reporting interval; caller parameters SHALL NOT broaden or change these queries. Only the statistics route SHALL invoke the function. Complete snapshots SHALL use a real edge cache for 15 minutes and unavailable or partial snapshots for one minute, under a canonical key unaffected by caller query parameters. While only visits are unavailable, a successful download count SHALL be reused for up to 15 minutes across partial snapshots. A cache hit SHALL preserve the original snapshot timestamps.
 
 #### Scenario: Repeated requests
 

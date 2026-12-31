@@ -28,7 +28,7 @@ Configure these **server-side** Pages bindings for the production environment:
 | `CF_ACCOUNT_ID`             | `46d4dc27915004623364d5865e5bbe65`                                                                                                                                                             |
 | `CF_WEB_ANALYTICS_SITE_TAG` | `c5b854ecbdd947b1aa146df290ed83ea` (site tag, not the public beacon token)                                                                                                                     |
 | `CF_WEB_ANALYTICS_HOSTNAME` | `aagentica.pages.dev`                                                                                                                                                                          |
-| `GITHUB_TOKEN`              | Optional secret for higher GitHub API limits; fine-grained Contents: Read access to this public repository is sufficient.                                                                      |
+| `GITHUB_TOKEN`              | Recommended secret; without it the download count is often unavailable (see below). Fine-grained Contents: Read access to this public repository is sufficient.                                |
 
 Do not prefix these with `VITE_` or put credentials in source, build artifacts,
 URLs or browser code. Identifiers above are non-secret. Configure preview bindings
@@ -58,6 +58,14 @@ release/asset IDs, include prereleases, validate safe integer counts and discard
 the entire downloads result if any page fails. Requests use fixed GitHub URLs;
 pagination cannot send the optional credential to another host.
 
+Without `GITHUB_TOKEN`, GitHub allows 60 requests an hour per IP address, and one
+count takes one request plus one per release. On 2026-12-31 the previews without a
+token showed the count in 3 of 15 fresh answers; that limit is the likely cause.
+
+Both requests use `redirect: "manual"`, and the status check rejects any redirect.
+Workers supports `redirect: "error"` only from compatibility date 2026-12-22 or with
+the `fetch_redirect_error` flag; before that it throws and nothing is sent.
+
 Each source has its own five-second deadline, including all of its pages. The
 response contains only `visits`, `downloads`, `visitsFrom`, `visitsTo`, `updatedAt`.
 Unavailable counts are null; confirmed zero is zero. Non-GET methods return 405.
@@ -65,9 +73,18 @@ Caller query parameters and visitor headers never select or reach upstream queri
 
 The actual Cache API key is the deployment origin plus `/api/stats`, with no query
 parameters. Complete snapshots cache for 900 seconds; partial or unavailable ones
-for 60 seconds. Hits preserve the original timestamps. Cache storage is local to
+for 60 seconds. When only visits are unavailable, the download count is also kept
+under `/api/stats/downloads` for 900 seconds and reused by the next snapshots, so
+a shown count can be up to 30 minutes old. `updatedAt` is the snapshot's time, not
+the count's. Hits preserve the original timestamps. Cache storage is local to
 each Cloudflare data center, not a global request quota. Browser responses have
 the same public max-age. There is no durable last-known snapshot.
+
+When a count is unavailable, the Function logs one line starting `Landing stats:`
+with the count's name and the reason, such as `GitHub rejected with 403, rate limit
+reached`. It never logs tokens, headers, response text or the message of an
+unexpected error, only that error's type. Read the lines in the Pages project's
+Functions logs.
 
 ## Verification and rollout
 

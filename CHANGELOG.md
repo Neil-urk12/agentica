@@ -15,8 +15,14 @@ installers and publishes the release. Keep validation evidence in the
 ### Landing page counts (2026-12-31)
 
 - Fixed: the landing page's visit and download counts always said "Unavailable".
-  Both requests used a redirect setting that Cloudflare's runtime rejects, so
-  neither was ever sent. Redirects are still not followed.
+  Both requests used a redirect setting that Cloudflare's runtime rejects
+  before compatibility date 2026-12-22, so neither was ever sent. Redirects are
+  still not followed. Without `GITHUB_TOKEN` the download count can still be
+  "Unavailable" at times.
+- Changed: while visits are unavailable, a good download count is kept for 15
+  minutes instead of one, so GitHub is asked less often.
+- Added: when a count is unavailable, the reason is written to the Function's
+  log, without tokens, headers or response text.
 
 ### Landing page platforms (2026-12-31)
 
