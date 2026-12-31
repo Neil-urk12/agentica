@@ -1357,11 +1357,6 @@ code {
   font-weight: 600;
 }
 
-.source__head span {
-  font: 400 11.5px var(--mono);
-  color: var(--muted);
-}
-
 .source__block {
   display: flex;
   align-items: center;

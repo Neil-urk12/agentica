@@ -12,6 +12,14 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Landing page platforms (2026-12-31)
+
+- Fixed: the landing page offers the macOS disk image, for Apple Silicon, and
+  links to the steps for opening it the first time. It told Mac visitors to
+  build from source.
+- Fixed: the page says terminal and Codex tiles run on Linux, Windows, and macOS,
+  tested end to end only on Linux so far. It said they needed Linux.
+
 ## 0.4.0 — 2026-12-31
 
 ### Canvas image export (2026-12-30)
