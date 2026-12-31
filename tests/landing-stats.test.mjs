@@ -5,9 +5,11 @@ import { loadStats } from "../apps/landing/src/stats.ts";
 
 const originalFetch = globalThis.fetch;
 const originalCaches = globalThis.caches;
+const originalConsoleError = console.error;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   globalThis.caches = originalCaches;
+  console.error = originalConsoleError;
 });
 
 const env = {
@@ -47,6 +49,7 @@ function setup(handler = () => json([])) {
   const calls = [];
   const stored = new Map();
   const pending = [];
+  const logs = [];
   let now = 0;
   globalThis.caches = {
     default: {
@@ -62,8 +65,9 @@ function setup(handler = () => json([])) {
       },
     },
   };
+  console.error = (...args) => logs.push(args.join(" "));
   globalThis.fetch = async (url, options) => {
-    // Cloudflare's runtime throws on "error" at this project's compatibility date.
+    // Cloudflare's runtime throws on "error" before compatibility date 2026-12-22.
     if (!["follow", "manual"].includes(options.redirect ?? "follow"))
       throw new TypeError("Invalid redirect value");
     calls.push({ url, options });
@@ -71,6 +75,7 @@ function setup(handler = () => json([])) {
   };
   return {
     calls,
+    logs,
     stored,
     advance: (ms) => {
       now += ms;
@@ -250,7 +255,7 @@ test("missing analytics configuration preserves GitHub; both failures are nullab
   const s = setup(() => json([]));
   assert.equal((await (await s.request("/api/stats", {})).json()).visits, null);
   assert.ok(s.calls.every((c) => !c.url.endsWith("/graphql")));
-  s.advance(60000);
+  s.advance(900000);
   globalThis.fetch = async () => {
     throw new Error("private");
   };
@@ -288,13 +293,107 @@ for (const complete of [true, false]) {
     assert.equal(s.calls.length, calls);
     assert.deepEqual(
       [...s.stored.keys()],
-      ["https://landing.example/api/stats"],
+      complete
+        ? ["https://landing.example/api/stats"]
+        : [
+            "https://landing.example/api/stats",
+            "https://landing.example/api/stats/downloads",
+          ],
     );
     s.advance(1);
     await s.request("/api/stats", settings);
-    assert.ok(s.calls.length > calls);
+    if (complete) assert.ok(s.calls.length > calls);
+    // A new snapshot tries visits again and reuses the saved download count.
+    else assert.deepEqual([s.logs.length, s.calls.length], [2, calls]);
   });
 }
+
+test("a good download count outlives partial answers for 15 minutes", async () => {
+  let total = 4;
+  const s = setup((url) => {
+    if (url.endsWith("/graphql")) return new Response(null, { status: 500 });
+    return new URL(url).pathname.endsWith("/releases")
+      ? json([release(1)])
+      : json([asset(1, total)]);
+  });
+  const github = () =>
+    s.calls.filter((c) => !c.url.endsWith("/graphql")).length;
+  const read = async () => {
+    const response = await s.request();
+    assert.equal(response.headers.get("Cache-Control"), "public, max-age=60");
+    return (await response.json()).downloads;
+  };
+  assert.equal(await read(), 4);
+  total = 9;
+  for (let minute = 1; minute < 15; minute++) {
+    s.advance(60000);
+    assert.equal(await read(), 4);
+  }
+  assert.equal(github(), 2);
+  assert.equal(s.calls.length - github(), 15);
+  s.advance(60000);
+  assert.equal(await read(), 9);
+  assert.equal(github(), 4);
+});
+
+test("a failed download count is asked for again after a minute", async () => {
+  let status = 403;
+  const s = setup((url) =>
+    url.endsWith("/graphql") || status !== 200
+      ? new Response(null, { status: 403 })
+      : json([]),
+  );
+  assert.equal((await (await s.request()).json()).downloads, null);
+  status = 200;
+  s.advance(60000);
+  assert.equal((await (await s.request()).json()).downloads, 0);
+});
+
+test("failures are logged with a reason and without private text", async () => {
+  const secret = "private-gh-token private-cf-token private upstream body";
+  const refused = (headers) => () =>
+    new Response(secret, { status: 403, headers });
+  for (const [handler, settings, expected] of [
+    [
+      refused({ "X-RateLimit-Remaining": "0" }),
+      env,
+      [
+        "visits unavailable: Analytics rejected with 403",
+        "downloads unavailable: GitHub rejected with 403, rate limit reached",
+      ],
+    ],
+    [
+      refused({ "X-RateLimit-Remaining": "12" }),
+      {},
+      [
+        "visits unavailable: Missing analytics configuration",
+        "downloads unavailable: GitHub rejected with 403",
+      ],
+    ],
+    [
+      () => {
+        throw new TypeError(secret);
+      },
+      env,
+      ["visits unavailable: TypeError", "downloads unavailable: TypeError"],
+    ],
+    [
+      () => new Response(secret),
+      env,
+      ["visits unavailable: SyntaxError", "downloads unavailable: SyntaxError"],
+    ],
+  ]) {
+    const s = setup(handler);
+    await s.request("/api/stats", settings);
+    assert.deepEqual(
+      s.logs.sort(),
+      expected.map((line) => `Landing stats: ${line}`).sort(),
+    );
+  }
+  const s = setup((url) => (url.endsWith("/graphql") ? json(gql()) : json([])));
+  await s.request();
+  assert.deepEqual(s.logs, []);
+});
 
 test("five-second source deadline aborts a hanging source without losing the other count", async (t) => {
   const s = setup((url) =>
