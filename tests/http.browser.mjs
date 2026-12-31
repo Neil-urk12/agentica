@@ -3163,13 +3163,16 @@ test("tasks send to a running Codex tile, refuse a pending notification, and sur
   const trigger = join(root, "notify");
   for (const directory of [project, bin]) mkdirSync(directory);
   // Stand-in for Codex: records raw PTY input and emits an OSC 9 notification
-  // once the test creates the trigger file. No real agent runs.
+  // once the test creates the trigger file. No real agent runs. A shell may
+  // give a background job /dev/null as its stdin (dash does, even with <&0), so
+  // cat reads the terminal through a copy on fd 3.
   writeFileSync(
     join(bin, "codex"),
     String.raw`#!/bin/sh
 PATH=/usr/bin:/bin
 stty raw -echo
-cat > '${received}' <&0 &
+exec 3<&0
+cat > '${received}' <&3 &
 printf 'fake codex ready\r\n'
 while [ ! -e '${trigger}' ]; do sleep 0.05; done
 printf '\033]9;Approval requested\007'
