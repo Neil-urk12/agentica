@@ -45,10 +45,11 @@ async function visits(env: Env, from: string, to: string, signal: AbortSignal) {
       }
     } }
   }`;
+  // "manual" plus the ok check rejects redirects; Workers throws on "error".
   const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
     method: "POST",
     signal,
-    redirect: "error",
+    redirect: "manual",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
@@ -107,7 +108,7 @@ async function* pages(
     const url = `${REPO}${path}?per_page=100&page=${page}`;
     const response = await fetch(url, {
       signal,
-      redirect: "error",
+      redirect: "manual",
       headers: {
         Accept: "application/vnd.github+json",
         "User-Agent": "Agentica-landing-stats",

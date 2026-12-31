@@ -63,6 +63,9 @@ function setup(handler = () => json([])) {
     },
   };
   globalThis.fetch = async (url, options) => {
+    // Cloudflare's runtime throws on "error" at this project's compatibility date.
+    if (!["follow", "manual"].includes(options.redirect ?? "follow"))
+      throw new TypeError("Invalid redirect value");
     calls.push({ url, options });
     return handler(String(url), options);
   };
@@ -190,6 +193,21 @@ for (const [name, response] of [
     assert.ok(!JSON.stringify(body).includes("private"));
   });
 }
+
+test("upstream redirects are never followed and make both counts unavailable", async () => {
+  const s = setup(
+    () =>
+      new Response(null, {
+        status: 302,
+        headers: { Location: "https://evil.example/" },
+      }),
+  );
+  const body = await (await s.request()).json();
+  assert.equal(body.visits, null);
+  assert.equal(body.downloads, null);
+  assert.equal(s.calls.length, 2);
+  assert.ok(s.calls.every((c) => c.options.redirect === "manual"));
+});
 
 for (const [name, assetResponse] of [
   [
