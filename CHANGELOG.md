@@ -12,6 +12,12 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Landing page counts (2026-12-31)
+
+- Fixed: the landing page's visit and download counts always said "Unavailable".
+  Both requests used a redirect setting that Cloudflare's runtime rejects, so
+  neither was ever sent. Redirects are still not followed.
+
 ### Landing page platforms (2026-12-31)
 
 - Fixed: the landing page offers the macOS disk image, for Apple Silicon, and
