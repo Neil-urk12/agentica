@@ -7,7 +7,7 @@
 //!
 //! The address is the user's, but everything that comes back is the server's: redirects are
 //! refused so saved headers never follow one, bodies are bounded, and saved header values are
-//! taken out of whatever the server echoes.
+//! taken out of the text it sends.
 use std::{
     collections::{BTreeMap, HashSet},
     error::Error,
@@ -35,7 +35,10 @@ use super::{Fail, HANDSHAKE_TIMEOUT, IO_POLL, KNOWN_PROTOCOLS, LINE_CAP, PROTOCO
 const MODERN: &str = "2026-07-28";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(3);
-/// Shorter header values ("1", "true") are settings, and replacing them would garble results.
+/// Nothing reads a pooled connection between calls, so a server that closed it goes unnoticed
+/// and the next call is lost. Common servers close idle ones after 2 to 75 seconds.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(1);
+/// Shorter header values ("1", "true") are settings, and replacing them would garble text.
 const SECRET_MIN: usize = 8;
 const REDACTED: &str = "[REDACTED]";
 const MIRROR: &str = "x-mcp-header";
@@ -43,7 +46,7 @@ const MIRROR: &str = "x-mcp-header";
 const HEADER_MISMATCH: i64 = -32020;
 const MISSING_CAPABILITY: i64 = -32021;
 const UNSUPPORTED_VERSION: i64 = -32022;
-const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 /// Headers the transport sets itself, or that would change how the request is framed or routed.
 const RESERVED: &[&str] = &[
@@ -121,18 +124,32 @@ pub(crate) fn header_problem(name: &str, value: &str) -> Option<&'static str> {
     None
 }
 
-/// Values to hide for these headers, including a token without its `Bearer` in front.
+/// Values to hide for these headers: each whole value, what follows its first word (a token
+/// without its `Bearer`), what a Basic sign-in decodes to, and the values of cookies.
 pub(crate) fn header_secrets(headers: &BTreeMap<String, String>) -> Vec<String> {
-    headers
-        .values()
-        .flat_map(|value| {
-            let token = value.split_once(' ').map(|(_, token)| token.trim());
-            [Some(value.as_str()), token]
-        })
-        .flatten()
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .collect()
+    let mut secrets = Vec::new();
+    for (name, value) in headers {
+        secrets.push(value.clone());
+        if let Some((scheme, token)) = value.split_once(' ') {
+            let token = token.trim();
+            secrets.push(token.to_owned());
+            if scheme.eq_ignore_ascii_case("basic") {
+                let pair = STANDARD.decode(token).ok().map(String::from_utf8);
+                if let Some(Ok(pair)) = pair {
+                    if let Some((_, password)) = pair.split_once(':') {
+                        secrets.push(password.to_owned());
+                    }
+                    secrets.push(pair);
+                }
+            }
+        }
+        if name.eq_ignore_ascii_case("cookie") {
+            let values = value.split(';').filter_map(|pair| pair.split_once('='));
+            secrets.extend(values.map(|(_, value)| value.trim().trim_matches('"').to_owned()));
+        }
+    }
+    secrets.retain(|secret| secret.len() >= SECRET_MIN);
+    secrets
 }
 
 enum Era {
@@ -203,7 +220,8 @@ fn client(url: &Url) -> reqwest::Result<Client> {
         // A redirect could carry the saved headers, or the model's arguments, somewhere else.
         .redirect(Policy::none())
         .referer(false)
-        .connect_timeout(CONNECT_TIMEOUT);
+        .connect_timeout(CONNECT_TIMEOUT)
+        .pool_idle_timeout(IDLE_TIMEOUT);
     if is_local(url) {
         // `HTTP_PROXY` must not send plain local traffic through another machine.
         builder = builder.no_proxy();
@@ -232,7 +250,6 @@ impl HttpClient {
             saved.insert(name, value);
         }
         let mut secrets = header_secrets(headers);
-        secrets.retain(|secret| secret.len() >= SECRET_MIN);
         secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
         let broken = |error: String| Fail::Remote(format!("Cannot start the connection: {error}"));
         let mut this = Self {
@@ -261,7 +278,9 @@ impl HttpClient {
         let code = message["error"]["code"].as_i64();
         let supported = match code {
             Some(UNSUPPORTED_VERSION) => &message["error"]["data"]["supported"],
-            Some(HEADER_MISMATCH | MISSING_CAPABILITY) => return Err(rpc_error(&message["error"])),
+            Some(HEADER_MISMATCH | MISSING_CAPABILITY) => {
+                return Err(self.rpc_error(&message["error"]))
+            }
             _ => &message["result"]["supportedVersions"],
         };
         let Some(supported) = supported.as_array() else {
@@ -325,12 +344,31 @@ impl HttpClient {
             }
         }
         let mut reply = self.exchange(method, params.clone(), extra.clone(), deadline)?;
-        // A 404 for a session means it ended, and that the request was not run.
-        if reply.status == StatusCode::NOT_FOUND && self.session.is_some() {
-            self.initialize(deadline)?;
+        // A 404 for a session means it ended; some older servers say 400 instead. Neither ran
+        // the request. A 400 about something else is the answer again in the new session.
+        let ended = matches!(
+            reply.status,
+            StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST
+        );
+        if ended && self.session.is_some() {
+            self.initialize(deadline).map_err(|fail| match fail {
+                // Without a session this client is of no use, so the next call starts over.
+                Fail::Rpc(text) => Fail::Remote(text),
+                fail => fail,
+            })?;
             reply = self.exchange(method, params, extra, deadline)?;
         }
-        let result = self.result(reply)?;
+        let mut result = self.result(reply)?;
+        if method == "tools/list" {
+            // Names and schemas are how a tool is called, so only its description is cleaned.
+            for tool in result["tools"].as_array_mut().into_iter().flatten() {
+                if let Some(text) = tool.get_mut("description") {
+                    self.scrub(text);
+                }
+            }
+        } else {
+            self.scrub(&mut result);
+        }
         // Older servers leave `resultType` out, which means the result is complete.
         if result["resultType"] == json!("input_required") {
             return Err(Fail::Rpc(
@@ -458,7 +496,7 @@ impl HttpClient {
                 // left unanswered: this client declares no capability that allows them.
                 let mut answers = messages.into_iter().filter(|m| is_answer(m, id));
                 if let Some(message) = answers.next() {
-                    return Ok(Some(self.scrubbed(message)));
+                    return Ok(Some(message));
                 }
                 if chunk.is_none() {
                     return Err(Fail::Remote(
@@ -479,10 +517,9 @@ impl HttpClient {
             body.extend_from_slice(&chunk);
         }
         // A refusal may not know which request it refuses, so its ID is not compared.
-        let message = serde_json::from_slice::<Value>(&body).ok().filter(|m| {
+        Ok(serde_json::from_slice::<Value>(&body).ok().filter(|m| {
             is_answer(m, id) || (!response.status().is_success() && m["error"].is_object())
-        });
-        Ok(message.map(|message| self.scrubbed(message)))
+        }))
     }
 
     /// The result of a reply, or what went wrong in words for Settings.
@@ -496,8 +533,18 @@ impl HttpClient {
                 // The server changed since it was asked; reconnecting asks it again.
                 return Err(Fail::Remote("Unsupported MCP protocol version.".into()));
             }
+            if error["code"].as_i64() == Some(HEADER_MISMATCH) {
+                let text = self.rpc_error(error).message();
+                return Err(match self.era {
+                    Era::Modern => Fail::Rpc(format!(
+                        "{text}\nThe tool may have changed. Use Refresh tools, then try again."
+                    )),
+                    // Only a 2026-07-28 server says this, so this one was upgraded.
+                    Era::Older(_) => Fail::Remote(text),
+                });
+            }
             if error.is_object() {
-                return Err(rpc_error(error));
+                return Err(self.rpc_error(error));
             }
             if reply.status.is_success() {
                 return Ok(message["result"].clone());
@@ -529,7 +576,7 @@ impl HttpClient {
                 "The server needs a sign-in (HTTP 401). Agentica can't sign in through a browser yet. If the server accepts an access token or key, add it as a header.".into()
             }
             StatusCode::UNAUTHORIZED => {
-                "The server refused the saved headers (HTTP 401). The token or key may be wrong or expired.".into()
+                "The server refused the saved headers (HTTP 401). The token or key may be missing, wrong, or expired. Agentica can't sign in through a browser yet.".into()
             }
             StatusCode::FORBIDDEN => {
                 "The server refused access (HTTP 403). The token or key may not allow this.".into()
@@ -579,21 +626,22 @@ impl HttpClient {
         text
     }
 
-    /// Take saved header values out of everything the server says, results included: the model
+    /// Take saved header values out of what the server says, results included: the model
     /// provider is a third party that was never given them.
-    fn scrubbed(&self, mut value: Value) -> Value {
-        fn walk(client: &HttpClient, value: &mut Value) {
-            match value {
-                Value::String(text) => *text = client.scrub_text(std::mem::take(text)),
-                Value::Array(items) => items.iter_mut().for_each(|item| walk(client, item)),
-                Value::Object(fields) => fields.values_mut().for_each(|item| walk(client, item)),
-                _ => {}
-            }
+    fn scrub(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => *text = self.scrub_text(std::mem::take(text)),
+            Value::Array(items) => items.iter_mut().for_each(|item| self.scrub(item)),
+            Value::Object(fields) => fields.values_mut().for_each(|item| self.scrub(item)),
+            _ => {}
         }
-        if !self.secrets.is_empty() {
-            walk(self, &mut value);
-        }
-        value
+    }
+
+    fn rpc_error(&self, error: &Value) -> Fail {
+        let text = error["message"]
+            .as_str()
+            .unwrap_or("The server returned an error.");
+        Fail::Rpc(self.scrub_text(text.to_owned()))
     }
 }
 
@@ -603,13 +651,6 @@ fn client_info() -> Value {
 
 fn is_answer(message: &Value, id: u64) -> bool {
     message["id"] == json!(id) && (message.get("result").is_some() || message["error"].is_object())
-}
-
-fn rpc_error(error: &Value) -> Fail {
-    let text = error["message"]
-        .as_str()
-        .unwrap_or("The server returned an error.");
-    Fail::Rpc(text.to_owned())
 }
 
 /// A value as MCP puts it in a header: as is when it is plain ASCII, otherwise marked Base64.
@@ -731,7 +772,7 @@ fn mirror(schema: &Value, arguments: &Value, headers: &mut HeaderMap) -> Result<
                         .filter(|n| n.fract() == 0.0)
                         .map(|n| n as i64)
                 })
-                .filter(|n| n.abs() <= MAX_SAFE_INTEGER)
+                .filter(|n| n.unsigned_abs() <= MAX_SAFE_INTEGER)
                 .map(|n| n.to_string())
                 .ok_or_else(|| Fail::Rpc("A number argument can't be sent as a header.".into()))?,
             _ => {
@@ -901,7 +942,10 @@ mod tests {
         assert_eq!(headers["mcp-param-page-size"], "42");
         assert_eq!(headers["mcp-param-dry"], "false");
         assert!(mirror(&schema, &json!({"region": ["a"]}), &mut headers).is_err());
-        assert!(mirror(&schema, &json!({"page": {"size": 1.5}}), &mut headers).is_err());
+        for size in [json!(1.5), json!(-1e30), json!(i64::MIN), json!(1u64 << 53)] {
+            let arguments = json!({"page": {"size": size}});
+            assert!(mirror(&schema, &arguments, &mut headers).is_err());
+        }
 
         let property = |schema: Value| json!({"type": "object", "properties": {"a": schema}});
         for bad in [

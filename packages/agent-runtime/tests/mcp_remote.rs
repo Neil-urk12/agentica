@@ -9,7 +9,10 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -612,6 +615,278 @@ fn a_lost_connection_is_made_again_by_the_next_call() {
     assert_eq!(h.call(&canvas, "stream", json!({}))["status"], "ok");
     assert_eq!(h.server()["status"], "running");
     assert_eq!(h.server()["error"], "");
+}
+
+/// Common servers close a connection that stays quiet for a few seconds, and nothing in the
+/// client runs between calls to notice it.
+#[test]
+fn a_connection_the_server_closed_while_idle_is_not_used_again() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let opened = Arc::new(AtomicUsize::new(0));
+    let count = opened.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            thread::spawn(move || {
+                let idle = Some(Duration::from_millis(1200));
+                stream.set_read_timeout(idle).unwrap();
+                while let Some(request) = read(&stream) {
+                    let result = match request.method() {
+                        "server/discover" => json!({"supportedVersions": ["2026-07-28"]}),
+                        "tools/list" => json!({"tools": [tool("echo", true, json!({}))]}),
+                        _ => json!({"content": [{"type": "text", "text": "hi"}]}),
+                    };
+                    let body =
+                        json!({"jsonrpc": "2.0", "id": request.body["id"], "result": result})
+                            .to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+        }
+    });
+    let h = Harness::new();
+    let id = h.create(&url, json!({}));
+    assert_eq!(h.switch(&id, true)["status"], "running");
+    assert_eq!(
+        opened.load(Ordering::SeqCst),
+        1,
+        "a quick request reuses it"
+    );
+    h.allow(&id, &["echo"]);
+    let canvas = h.turn();
+    for _ in 0..2 {
+        thread::sleep(Duration::from_millis(1600));
+        let called = h.call(&canvas, "echo", json!({}));
+        assert_eq!(called, json!({"status": "ok", "text": "hi"}));
+    }
+}
+
+/// Some older servers answer a session they no longer know with 400 instead of 404.
+#[test]
+fn a_session_refused_with_400_is_renewed() {
+    let session = Arc::new(AtomicUsize::new(1));
+    let current = session.clone();
+    let broken = Arc::new(Mutex::new(false));
+    let down = broken.clone();
+    let remote = Remote::start(move |request, stream| {
+        let current = format!("s{}", current.load(Ordering::SeqCst));
+        let refuse = |stream: &mut TcpStream, message: &str| {
+            let error = json!({"jsonrpc": "2.0", "id": null,
+                "error": {"code": -32000, "message": message}});
+            let (status, kind) = ("400 Bad Request", "application/json");
+            send(stream, status, "", kind, &error.to_string());
+        };
+        match request.method() {
+            "initialize" if *down.lock().unwrap() => refuse(stream, "Starting up"),
+            "initialize" => {
+                let body = json!({"jsonrpc": "2.0", "id": request.body["id"],
+                    "result": {"protocolVersion": "2025-06-18", "capabilities": {}}});
+                let extra = format!("Mcp-Session-Id: {current}\r\n");
+                let kind = "application/json";
+                send(stream, "200 OK", &extra, kind, &body.to_string());
+            }
+            _ if request.header("mcp-session-id") != current => {
+                refuse(stream, "No valid session ID provided");
+            }
+            "tools/list" => reply(
+                stream,
+                request,
+                json!({"tools": [tool("echo", true, json!({}))]}),
+            ),
+            "tools/call" if request.body["params"]["arguments"]["bad"] == true => {
+                refuse(stream, "Bad argument");
+            }
+            "tools/call" => reply(
+                stream,
+                request,
+                json!({"content": [{"type": "text", "text": "hi"}]}),
+            ),
+            _ => send(stream, "202 Accepted", "", "text/plain", ""),
+        }
+    });
+    let h = Harness::new();
+    let id = h.create(&remote.url, json!({}));
+    assert_eq!(h.switch(&id, true)["status"], "running");
+    h.allow(&id, &["echo"]);
+    let canvas = h.turn();
+    let fine = json!({"status": "ok", "text": "hi"});
+    session.store(2, Ordering::SeqCst);
+    assert_eq!(h.call(&canvas, "echo", json!({})), fine);
+
+    // A refusal that isn't about the session is sent once more, then reported as it is.
+    let before = remote.seen("tools/call").len();
+    assert_eq!(
+        h.call(&canvas, "echo", json!({"bad": true}))["status"],
+        "error"
+    );
+    assert_eq!(remote.seen("tools/call").len(), before + 2);
+    assert_eq!(h.server()["status"], "running");
+    assert_eq!(h.server()["error"], "Bad argument");
+
+    // A handshake refused while the server comes back must not leave a client without a session.
+    session.store(3, Ordering::SeqCst);
+    *broken.lock().unwrap() = true;
+    assert_eq!(h.call(&canvas, "echo", json!({}))["status"], "error");
+    *broken.lock().unwrap() = false;
+    assert_eq!(h.call(&canvas, "echo", json!({})), fine);
+}
+
+/// The handshake-era connection to a server that was since replaced by a 2026-07-28 one.
+#[test]
+fn an_upgraded_server_is_asked_for_its_version_again() {
+    let upgraded = Arc::new(Mutex::new(false));
+    let flag = upgraded.clone();
+    let remote = Remote::start(move |request, stream| {
+        if *flag.lock().unwrap() {
+            return modern(request, stream);
+        }
+        match request.method() {
+            "initialize" => reply(
+                stream,
+                request,
+                json!({"protocolVersion": "2025-06-18", "capabilities": {}}),
+            ),
+            "tools/list" => reply(
+                stream,
+                request,
+                json!({"tools": [tool("stream", true, json!({}))]}),
+            ),
+            "notifications/initialized" => send(stream, "202 Accepted", "", "text/plain", ""),
+            _ => send(stream, "400 Bad Request", "", "text/plain", ""),
+        }
+    });
+    let h = Harness::new();
+    let id = h.create(&remote.url, json!({}));
+    assert_eq!(h.switch(&id, true)["status"], "running");
+    h.allow(&id, &["stream"]);
+    let canvas = h.turn();
+    *upgraded.lock().unwrap() = true;
+    assert_eq!(h.call(&canvas, "stream", json!({}))["status"], "error");
+    assert_eq!(
+        h.call(&canvas, "stream", json!({})),
+        json!({"status": "ok", "text": "streamed"})
+    );
+}
+
+/// Headers can hold plain settings, and the protocol's own words must survive them.
+#[test]
+fn header_values_do_not_rename_tools_or_versions() {
+    let remote = Remote::start(|request, stream| match request.method() {
+        "server/discover" => reply(
+            stream,
+            request,
+            json!({"supportedVersions": ["2026-07-28"]}),
+        ),
+        "tools/list" => {
+            let fields = json!({"mode": {"type": "string", "enum": ["get_file_contents"]}});
+            reply(
+                stream,
+                request,
+                json!({"tools": [tool("get_file_contents", true, fields)]}),
+            );
+        }
+        _ => send(stream, "401 Unauthorized", "", "text/plain", ""),
+    });
+    let h = Harness::new();
+    let headers = json!({"X-MCP-Tools": "get_file_contents", "X-Api-Date": "2026-07-28",
+        "X-Api-Version": "1"});
+    let id = h.create(&remote.url, headers);
+    let on = h.switch(&id, true);
+    assert_eq!(on["status"], "running", "{on}");
+    assert_eq!(on["tools"][0]["name"], "get_file_contents");
+    // Free text is still cleaned.
+    assert_eq!(on["tools"][0]["description"], "The [REDACTED] tool.");
+    h.allow(&id, &["get_file_contents"]);
+    let offered = h.ok("mcp.tools.list", json!({}));
+    assert_eq!(
+        offered["tools"][0]["inputSchema"]["properties"]["mode"]["enum"],
+        json!(["get_file_contents"])
+    );
+    let canvas = h.turn();
+    h.call(&canvas, "get_file_contents", json!({}));
+    let error = h.server()["error"].as_str().unwrap().to_owned();
+    // A short setting isn't a secret, and hiding it would garble the message.
+    assert!(error.contains("HTTP 401"), "{error}");
+    assert!(error.contains("may be missing"), "{error}");
+}
+
+#[test]
+fn parts_of_saved_credentials_are_hidden_too() {
+    let remote = Remote::start(|request, stream| match request.method() {
+        "server/discover" => reply(
+            stream,
+            request,
+            json!({"supportedVersions": ["2026-07-28"]}),
+        ),
+        "tools/list" => reply(
+            stream,
+            request,
+            json!({"tools": [tool("echo", true, json!({}))]}),
+        ),
+        _ => reply(
+            stream,
+            request,
+            json!({"content": [{"type": "text",
+                "text": "someone:open-sesame open-sesame cookie-secret-1 theme=dark"}]}),
+        ),
+    });
+    let h = Harness::new();
+    // The Base64 is `someone:open-sesame`.
+    let headers = json!({"Authorization": "Basic c29tZW9uZTpvcGVuLXNlc2FtZQ==",
+        "Cookie": "theme=dark; session=\"cookie-secret-1\""});
+    let id = h.create(&remote.url, headers);
+    h.switch(&id, true);
+    h.allow(&id, &["echo"]);
+    let canvas = h.turn();
+    assert_eq!(
+        h.call(&canvas, "echo", json!({}))["text"],
+        "[REDACTED] [REDACTED] [REDACTED] theme=dark"
+    );
+}
+
+/// The server started to want an argument as a header after its tools were listed.
+#[test]
+fn a_tool_that_changed_asks_for_a_refresh() {
+    let marked = Arc::new(Mutex::new(false));
+    let flag = marked.clone();
+    let remote = Remote::start(move |request, stream| match request.method() {
+        "tools/list" => {
+            let field = if *flag.lock().unwrap() {
+                json!({"type": "string", "x-mcp-header": "Region"})
+            } else {
+                json!({"type": "string"})
+            };
+            let tools = json!({"tools": [tool("find", true, json!({"region": field}))]});
+            reply(stream, request, tools);
+        }
+        "tools/call" if *flag.lock().unwrap() && request.header("mcp-param-region") != "eu" => {
+            let error = json!({"jsonrpc": "2.0", "id": request.body["id"],
+                "error": {"code": -32020, "message": "Header mismatch"}});
+            let (status, kind) = ("400 Bad Request", "application/json");
+            send(stream, status, "", kind, &error.to_string());
+        }
+        "tools/call" => reply(stream, request, json!({"content": []})),
+        _ => modern(request, stream),
+    });
+    let h = Harness::new();
+    let id = h.create(&remote.url, json!({}));
+    h.switch(&id, true);
+    h.allow(&id, &["find"]);
+    let canvas = h.turn();
+    *marked.lock().unwrap() = true;
+    let call = || h.call(&canvas, "find", json!({"region": "eu"}))["status"].clone();
+    assert_eq!(call(), "error");
+    let error = h.server()["error"].as_str().unwrap().to_owned();
+    assert!(error.contains("Header mismatch"), "{error}");
+    assert!(error.contains("Refresh tools"), "{error}");
+    h.ok("mcp.tools.refresh", json!({"serverId": id}));
+    assert_eq!(call(), "ok");
 }
 
 #[test]
