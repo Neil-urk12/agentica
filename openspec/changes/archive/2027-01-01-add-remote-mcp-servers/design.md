@@ -61,9 +61,11 @@ there, and nothing a server returns can choose where the next request goes.
 ### D6. What comes back is untrusted
 
 One message may be 1 MiB, the same as for a local server; a stream may carry many within the call's
-time limit. Saved values of 8 characters or more are replaced in every answer, because the model
-provider never was given them. Shorter ones are likely settings such as `true`, and replacing those
-would garble results. Errors in Settings are redacted in full, as for local servers.
+time limit. Saved values of 8 characters or more are replaced in results, tool descriptions, and
+errors, because the model provider never was given them. So are a Basic sign-in's password and cookie
+values. Shorter ones are likely settings such as `true`, and replacing those would garble text. Tool
+names, input schemas, and protocol versions are kept as sent: a header can hold a plain setting, such
+as the name of a tool to offer, and replacing it there would make the tool unusable.
 
 ### D7. Header marks
 

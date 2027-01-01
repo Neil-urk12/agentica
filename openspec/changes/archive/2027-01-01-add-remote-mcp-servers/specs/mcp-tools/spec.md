@@ -24,7 +24,7 @@ the same requirements as for local servers.
 
 #### Scenario: Session ended by the server
 
-- **WHEN** a call is answered with HTTP 404 for its session
+- **WHEN** a call in a session is answered with HTTP 404, or with HTTP 400 as some older servers do
 - **THEN** the runtime starts a new session and sends the call once more
 
 #### Scenario: Server comes back
@@ -43,9 +43,10 @@ A remote address SHALL be HTTPS, or HTTP on a loopback host, and SHALL NOT conta
 fragment. The runtime SHALL NOT follow redirects. It SHALL refuse headers that frame or route the
 request or belong to the protocol. Changing a server's address to another origin SHALL require its
 headers to be entered again or removed. Header values SHALL NOT be returned to any client, only
-their names, and SHALL be removed from everything the server sends back before it is shown, stored,
-or given to the model. A server that requires sign-in SHALL be reported as such; the runtime SHALL
-NOT start a browser sign-in.
+their names. Values of 8 characters or more, a Basic sign-in's password, and cookie values of that
+length SHALL be removed from results, tool descriptions, and errors before they are shown, stored, or
+given to the model; tool names and input schemas SHALL be kept as sent. A server that requires
+sign-in SHALL be reported as such; the runtime SHALL NOT start a browser sign-in.
 
 #### Scenario: Plain HTTP elsewhere
 
@@ -66,6 +67,11 @@ NOT start a browser sign-in.
 
 - **WHEN** a tool result contains a saved header value
 - **THEN** the model receives it redacted
+
+#### Scenario: Header value equals a tool's name
+
+- **WHEN** a saved header value is also the name of a listed tool
+- **THEN** the tool keeps its name and can be enabled
 
 #### Scenario: Sign-in needed
 

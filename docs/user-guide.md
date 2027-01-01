@@ -335,12 +335,13 @@ text from your canvas, goes to that server. **Add only servers you trust.**
 - Only tools the server marks read-only (`readOnlyHint`) can be turned on. That
   mark is the server's own claim; your per-tool switch is the real gate and is
   checked on every call.
-- Enabled tools reach the model as `server__tool`. Each call has a 30 s limit and
-  a 32 KiB result cap. Results are treated as untrusted data. **Cancel** ends the
-  turn without waiting for a pending call.
+- Enabled tools reach the model as `server__tool`. Each call has a 30 s limit, plus
+  up to 20 s when the server must be started or contacted first, and a 32 KiB result
+  cap. Results are treated as untrusted data. **Cancel** ends the turn without waiting
+  for a pending call.
 - Variable and header values are stored in plain text in the workspace database, and
-  so in its backups. They are never shown again, never sent to the model, and
-  redacted from errors in Settings. The model only sees a generic failure.
+  so in its backups. They are never shown again and are redacted from errors in
+  Settings. When a call fails, the model only sees a generic failure.
 - Turning a server off, deleting it or its workspace, or stopping the app stops a
   local server and every process it started, and closes a remote connection.
 
@@ -353,6 +354,13 @@ For remote servers only:
   shows where the server pointed; change the address if you trust that one.
 - Moving a saved server to another site or port needs its headers typed again, or
   removed.
+- If a server repeats a saved header value in a result or an error, it is replaced
+  before the model or Settings gets it. So are a token without its `Bearer`, a Basic
+  sign-in's password, and each cookie's value. Values under 8 characters and ones the
+  server changed or encoded are not recognized, and tool names and input schemas are
+  left as they are.
+- If a tool starts failing with a header mismatch, the server changed it: use
+  **Refresh tools**.
 - Signing in through a browser (OAuth) is not supported yet. Many services that use
   it also accept an access token in a header.
 - Streamable HTTP servers work, both current (`2026-07-28`) and older ones. The
