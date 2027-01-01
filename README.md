@@ -23,7 +23,7 @@ provider.
 | [Image export](docs/user-guide.md#exporting-an-image) of a canvas or a selection, as PNG or SVG                                                                       | Implemented                                             |
 | [Canvas files](docs/user-guide.md#canvas-files): images, PDFs, Word documents, and text files copied into the workspace                                               | Implemented                                             |
 | [Canvas conversation](docs/user-guide.md#canvas-conversation) with OpenRouter or any OpenAI-compatible provider; model edits arrive as proposals you apply or discard | Implemented                                             |
-| [MCP tools](docs/user-guide.md#tools-from-mcp-servers) (local stdio, read-only) for the canvas agent                                                                  | Validated in browser mode on Linux                      |
+| [MCP tools](docs/user-guide.md#tools-from-mcp-servers) (local programs and remote servers, read-only) for the canvas agent                                            | Validated in browser mode on Linux                      |
 | [Project groups](docs/user-guide.md#projects-and-native-sessions) with terminal and Codex CLI tiles                                                                   | Validated on Linux; Windows and macOS not yet validated |
 | [Session attention](docs/user-guide.md#session-attention): bell, OSC 9, and exit signals with a waiting queue                                                         | Validated on Linux                                      |
 | [Changes review](docs/user-guide.md#changes-review): Git diffs with feedback pasted into an agent                                                                     | Validated in browser mode on Linux                      |
@@ -32,7 +32,7 @@ provider.
 | [Coding agents](docs/user-guide.md#coding-agents) beyond Codex (Claude Code, OpenCode, Crush, pi, and more) found on `PATH`, plus custom agents                       | Implemented; not yet validated                          |
 | [Installers](docs/running.md#installers) for Linux (AppImage, deb, rpm), Windows, and macOS (Apple Silicon), published as GitHub Releases                             | Implemented; not yet validated                          |
 | macOS (Apple Silicon only): desktop app, browser mode, and native sessions                                                                                            | Implemented; not yet validated                          |
-| Remote MCP servers, tools that change data                                                                                                                            | Planned                                                 |
+| Browser sign-in for remote MCP servers, tools that change data                                                                                                        | Planned                                                 |
 
 "Validated" means tested end to end on the stated platform; see
 [validation records](docs/development/README.md#validation-records).

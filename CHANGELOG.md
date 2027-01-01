@@ -12,6 +12,32 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Remote MCP servers (2027-01-01)
+
+- Added: **Settings › Tools › Add a remote server** lets the canvas agent use
+  read-only tools from an MCP server at a web address. Everything that holds for
+  local servers holds here: servers and tools start off, only tools marked
+  read-only can be turned on, and every call is checked, limited, and logged.
+- An access token or key goes in a header, such as `Authorization`. Signing in
+  through a browser (OAuth) is not supported yet; a server that asks for it is
+  reported as such.
+- The address must be HTTPS, or HTTP on this computer. Redirects are refused, and
+  saved headers must be typed again when the address moves to another site, so a
+  token only reaches the server it was entered for. Header values are stored in
+  plain text in the workspace database like variables, never shown again, and
+  removed from errors and tool results.
+- The client speaks Streamable HTTP as of MCP `2026-07-28`, which drops the
+  handshake and sessions, and falls back to the handshake for older servers. The
+  deprecated HTTP+SSE transport is not supported.
+- Workspace storage moves to version 20. As with every storage change, an older
+  Agentica can't open a workspace once this one has.
+- Dependency: the runtime uses `reqwest` with `rustls`, the version and setup the
+  desktop app already had through `tauri-plugin-http`, so nothing new is
+  downloaded. TLS trusts its built-in list of public authorities; private
+  certificates are refused.
+- Changed: a variable or header line that can't be read is no longer repeated in
+  the error, because it may be a bare key.
+
 ### Landing page counts (2026-12-31)
 
 - Fixed: the landing page's visit and download counts always said "Unavailable".
