@@ -1976,6 +1976,17 @@ test("Settings Tools lists built-in tools and manages MCP servers in the rendere
       "the refused header line",
     );
     assert.ok(!(await text()).includes("do-not-show-either"));
+    for (const [headers, message] of [
+      ["Authorization:", "needs a value"],
+      ["X-Key: one\nx-key: two", "header name once"],
+    ]) {
+      await fill(remote.url, headers);
+      await waitFor(
+        browser,
+        `document.querySelector('.tools__error')?.textContent.includes(${JSON.stringify(message)})`,
+        message,
+      );
+    }
     await fill(remote.url, "Authorization: Bearer wrong-token");
     await waitFor(
       browser,
