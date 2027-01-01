@@ -466,6 +466,10 @@ export const MCP_LIMITS = {
   env: 32,
   envKey: 128,
   envValue: 4096,
+  url: 2048,
+  headers: 16,
+  headerName: 128,
+  headerValue: 4096,
   tools: 128,
   toolName: 128,
   description: 512,
@@ -506,16 +510,21 @@ const McpLaunch = {
     )
     .refine((env) => Object.keys(env).length <= MCP_LIMITS.env),
 };
-export const McpServerSchema = z.strictObject({
+// The runtime decides which addresses and headers are safe to use; these are only bounds.
+const McpRemote = {
+  url: z.string().min(1).max(MCP_LIMITS.url),
+  headers: z
+    .record(
+      z.string().min(1).max(MCP_LIMITS.headerName),
+      z.string().min(1).max(MCP_LIMITS.headerValue),
+    )
+    .refine((headers) => Object.keys(headers).length <= MCP_LIMITS.headers),
+};
+const McpServerState = {
   id: IdSchema,
   name: McpServerName,
-  transport: z.literal("stdio"),
-  command: z.string(),
-  args: z.array(z.string()),
-  // Values are secrets; the runtime never returns them.
-  envKeys: z.array(z.string()),
   enabled: z.boolean(),
-  // "idle": enabled, but not spawned yet in this process.
+  // "idle": enabled, but not started or contacted yet in this process.
   status: z.enum(["stopped", "idle", "running", "error"]),
   error: z.string(),
   tools: z
@@ -529,7 +538,24 @@ export const McpServerSchema = z.strictObject({
       }),
     )
     .max(MCP_LIMITS.tools),
-});
+};
+export const McpServerSchema = z.discriminatedUnion("transport", [
+  z.strictObject({
+    ...McpServerState,
+    transport: z.literal("stdio"),
+    command: z.string(),
+    args: z.array(z.string()),
+    // Values are secrets; the runtime never returns them.
+    envKeys: z.array(z.string()),
+  }),
+  z.strictObject({
+    ...McpServerState,
+    transport: z.literal("http"),
+    url: z.string(),
+    // Names only, like `envKeys`.
+    headerNames: z.array(z.string()),
+  }),
+]);
 export type McpServer = z.infer<typeof McpServerSchema>;
 const McpServerResult = z.strictObject({ server: McpServerSchema });
 const OutlineSchema = z.strictObject({
@@ -957,11 +983,10 @@ const ParamSchemas = {
     contextRevisions: TaskContextRevisions,
   }),
   "mcp.server.list": z.strictObject({ ...WorkspaceRef }),
-  "mcp.server.create": z.strictObject({
-    ...WorkspaceRef,
-    name: McpServerName,
-    ...McpLaunch,
-  }),
+  "mcp.server.create": z.union([
+    z.strictObject({ ...WorkspaceRef, name: McpServerName, ...McpLaunch }),
+    z.strictObject({ ...WorkspaceRef, name: McpServerName, ...McpRemote }),
+  ]),
   "mcp.server.update": z.strictObject({
     ...WorkspaceRef,
     serverId: IdSchema,
@@ -970,6 +995,9 @@ const ParamSchemas = {
     args: McpLaunch.args.optional(),
     // Replaces every variable; omit to keep them.
     env: McpLaunch.env.optional(),
+    // For a remote server instead. Replaces every header; omit to keep them.
+    url: McpRemote.url.optional(),
+    headers: McpRemote.headers.optional(),
   }),
   "mcp.server.delete": z.strictObject({ ...WorkspaceRef, serverId: IdSchema }),
   "mcp.server.set_enabled": z.strictObject({

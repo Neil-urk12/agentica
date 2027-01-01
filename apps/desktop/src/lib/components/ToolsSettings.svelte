@@ -16,15 +16,20 @@
 
   type Draft = {
     id?: string;
+    transport: McpServer["transport"];
     name: string;
     command: string;
     /** One argument per line, so nothing needs shell quoting. */
     args: string;
-    /** KEY=value per line. Saved values are never shown back. */
-    env: string;
-    envKeys: string[];
-    /** Remove every saved variable; an empty box otherwise keeps them. */
-    clearEnv: boolean;
+    url: string;
+    /**
+     * `NAME=value` variables of a program, or `Name: value` headers of a remote
+     * server, one per line. Saved values are never shown back.
+     */
+    secrets: string;
+    savedNames: string[];
+    /** Remove every saved value; an empty box otherwise keeps them. */
+    clearSaved: boolean;
   };
 
   let servers = $state<McpServer[]>([]);
@@ -131,74 +136,92 @@
     if (done) servers = servers.filter((entry) => entry.id !== server.id);
   }
 
-  function startAdd() {
+  function startAdd(transport: McpServer["transport"]) {
     error = "";
     draft = {
+      transport,
       name: "",
       command: "",
       args: "",
-      env: "",
-      envKeys: [],
-      clearEnv: false,
+      url: "",
+      secrets: "",
+      savedNames: [],
+      clearSaved: false,
     };
   }
 
   function startEdit(server: McpServer) {
     error = "";
+    const remote = server.transport === "http";
     draft = {
       id: server.id,
+      transport: server.transport,
       name: server.name,
-      command: server.command,
-      args: server.args.join("\n"),
-      env: "",
-      envKeys: server.envKeys,
-      clearEnv: false,
+      command: remote ? "" : server.command,
+      args: remote ? "" : server.args.join("\n"),
+      url: remote ? server.url : "",
+      secrets: "",
+      savedNames: remote ? server.headerNames : server.envKeys,
+      clearSaved: false,
     };
   }
 
-  function parseEnv(text: string) {
-    const env: Record<string, string> = {};
+  function parsePairs(text: string, separator: "=" | ":") {
+    const pairs: Record<string, string> = {};
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
-      const at = line.indexOf("=");
+      const at = line.indexOf(separator);
       if (at < 1)
-        throw new Error(`"${line.trim()}" needs the form NAME=value.`);
-      env[line.slice(0, at).trim()] = line.slice(at + 1);
+        // The line may be a bare key, so it isn't repeated on screen.
+        throw new Error(
+          separator === "="
+            ? "Each variable needs the form NAME=value."
+            : "Each header needs the form Name: value.",
+        );
+      const value = line.slice(at + 1);
+      pairs[line.slice(0, at).trim()] =
+        separator === ":" ? value.trim() : value;
     }
-    return env;
+    return pairs;
   }
 
   async function save() {
     if (!draft || !workspaceId) return;
     const current = draft;
-    let env: Record<string, string> | undefined;
+    const remote = current.transport === "http";
+    let secrets: Record<string, string> | undefined;
     try {
-      env = current.env.trim()
-        ? parseEnv(current.env)
-        : current.clearEnv
+      secrets = current.secrets.trim()
+        ? parsePairs(current.secrets, remote ? ":" : "=")
+        : current.clearSaved
           ? {}
           : undefined;
     } catch (cause) {
       return fail(cause);
     }
-    const args = current.args.split("\n").filter((line) => line.length > 0);
-    const base = {
-      workspaceId,
-      name: current.name.trim(),
+    const base = { workspaceId, name: current.name.trim() };
+    const program = {
       command: current.command.trim(),
-      args,
+      args: current.args.split("\n").filter((line) => line.length > 0),
     };
+    const url = current.url.trim();
     const result = await run("form", () =>
       current.id
         ? callRuntime(connectionKey.trim(), false, "mcp.server.update", {
             ...base,
             serverId: current.id,
-            ...(env ? { env } : {}),
+            ...(remote
+              ? { url, ...(secrets ? { headers: secrets } : {}) }
+              : { ...program, ...(secrets ? { env: secrets } : {}) }),
           })
-        : callRuntime(connectionKey.trim(), false, "mcp.server.create", {
-            ...base,
-            env: env ?? {},
-          }),
+        : callRuntime(
+            connectionKey.trim(),
+            false,
+            "mcp.server.create",
+            remote
+              ? { ...base, url, headers: secrets ?? {} }
+              : { ...base, ...program, env: secrets ?? {} },
+          ),
     );
     if (!result) return;
     draft = null;
@@ -206,12 +229,19 @@
   }
 
   const statusText = (server: McpServer) =>
-    ({
-      stopped: "Off",
-      idle: "On, starts when used",
-      running: "Running",
-      error: "Couldn't start",
-    })[server.status];
+    (server.transport === "http"
+      ? {
+          stopped: "Off",
+          idle: "On, connects when used",
+          running: "Connected",
+          error: "Couldn't connect",
+        }
+      : {
+          stopped: "Off",
+          idle: "On, starts when used",
+          running: "Running",
+          error: "Couldn't start",
+        })[server.status];
 </script>
 
 <div class="tools-root">
@@ -238,7 +268,8 @@
 
   {#if !connected}
     <p class="setting__hint" role="status">
-      Connect to Agentica's background service to add tools from other programs.
+      Connect to Agentica's background service to add tools from other programs
+      and servers.
     </p>
   {:else if !workspaceId}
     <p class="setting__hint" role="status">
@@ -255,7 +286,12 @@
     {#each servers as server (server.id)}
       {@const working = busy.includes(server.id)}
       <section class="setting setting--stacked" aria-label={server.name}>
-        <span class="setting__icon"><Icon name="extension" size={20} /></span>
+        <span class="setting__icon"
+          ><Icon
+            name={server.transport === "http" ? "language" : "extension"}
+            size={20}
+          /></span
+        >
         <div class="setting__text">
           <div class="tool__head">
             <h3>{server.name}</h3>
@@ -281,9 +317,17 @@
             </button>
           </div>
           <p class="tools__command">
-            <code>{[server.command, ...server.args].join(" ")}</code>
+            <code
+              >{server.transport === "http"
+                ? server.url
+                : [server.command, ...server.args].join(" ")}</code
+            >
           </p>
-          {#if server.envKeys.length}
+          {#if server.transport === "http" && server.headerNames.length}
+            <p class="setting__hint">
+              Headers: {server.headerNames.join(", ")} (values stay hidden)
+            </p>
+          {:else if server.transport === "stdio" && server.envKeys.length}
             <p class="setting__hint">
               Variables: {server.envKeys.join(", ")} (values stay hidden)
             </p>
@@ -342,7 +386,7 @@
               {/each}
             </ul>
           {:else if server.enabled && server.status === "running"}
-            <p class="setting__hint">This program didn't list any tools.</p>
+            <p class="setting__hint">This server didn't list any tools.</p>
           {:else if !server.enabled}
             <p class="setting__hint">Turn it on to see its tools.</p>
           {/if}
@@ -375,7 +419,9 @@
       </section>
     {:else}
       {#if !loading}
-        <p class="setting__hint">No tools from other programs yet.</p>
+        <p class="setting__hint">
+          No tools from other programs or servers yet.
+        </p>
       {/if}
     {/each}
 
@@ -389,12 +435,21 @@
       >
         <span class="setting__icon"><Icon name="add" size={20} /></span>
         <div class="setting__text">
-          <h3>{draft.id ? "Edit tool server" : "Add a tool server"}</h3>
-          <p>
-            A tool server is a program on this computer that offers tools over
-            MCP. It runs with your user account whenever you turn it on, so add
-            only programs you trust.
-          </p>
+          {#if draft.transport === "http"}
+            <h3>{draft.id ? "Edit remote server" : "Add a remote server"}</h3>
+            <p>
+              A remote server offers tools over MCP at a web address. What the
+              assistant sends to its tools, which can include text from your
+              canvas, goes to that server, so add only servers you trust.
+            </p>
+          {:else}
+            <h3>{draft.id ? "Edit tool server" : "Add a tool server"}</h3>
+            <p>
+              A tool server is a program on this computer that offers tools over
+              MCP. It runs with your user account whenever you turn it on, so
+              add only programs you trust.
+            </p>
+          {/if}
           <label class="tools__field">
             <span>Name</span>
             <input
@@ -407,47 +462,82 @@
             />
             <small>Lowercase letters, digits and hyphens.</small>
           </label>
-          <label class="tools__field">
-            <span>Command</span>
-            <input
-              bind:value={draft.command}
-              placeholder="npx"
-              autocomplete="off"
-              spellcheck="false"
-              required
-            />
-          </label>
-          <label class="tools__field">
-            <span>Arguments, one per line</span>
-            <textarea
-              bind:value={draft.args}
-              rows="3"
-              placeholder={"-y\n@example/docs-server"}
-              spellcheck="false"></textarea>
-          </label>
-          <label class="tools__field">
-            <span>Variables, NAME=value per line</span>
-            <textarea
-              bind:value={draft.env}
-              rows="2"
-              placeholder="API_TOKEN=…"
-              autocomplete="off"
-              spellcheck="false"></textarea>
-            {#if draft.envKeys.length}
+          {#if draft.transport === "http"}
+            <label class="tools__field">
+              <span>Address</span>
+              <input
+                bind:value={draft.url}
+                placeholder="https://example.com/mcp"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                required
+                maxlength="2048"
+              />
               <small>
-                Saved: {draft.envKeys.join(", ")}. Leave empty to keep them;
+                Starts with https://, or http:// for a server on this computer.
+                The address stays visible, so put keys in a header.
+              </small>
+            </label>
+          {:else}
+            <label class="tools__field">
+              <span>Command</span>
+              <input
+                bind:value={draft.command}
+                placeholder="npx"
+                autocomplete="off"
+                spellcheck="false"
+                required
+              />
+            </label>
+            <label class="tools__field">
+              <span>Arguments, one per line</span>
+              <textarea
+                bind:value={draft.args}
+                rows="3"
+                placeholder={"-y\n@example/docs-server"}
+                spellcheck="false"></textarea>
+            </label>
+          {/if}
+          <label class="tools__field">
+            <span
+              >{draft.transport === "http"
+                ? "Headers, Name: value per line"
+                : "Variables, NAME=value per line"}</span
+            >
+            <textarea
+              bind:value={draft.secrets}
+              rows="2"
+              placeholder={draft.transport === "http"
+                ? "Authorization: Bearer …"
+                : "API_TOKEN=…"}
+              autocomplete="off"
+              spellcheck="false"></textarea>
+            {#if draft.transport === "http" && !draft.savedNames.length}
+              <small>
+                For an access token or key, if the server needs one. Signing in
+                through a browser isn't supported yet.
+              </small>
+            {/if}
+            {#if draft.savedNames.length}
+              <small>
+                Saved: {draft.savedNames.join(", ")}. Leave empty to keep them;
                 typing here replaces all of them.
               </small>
             {/if}
           </label>
-          {#if draft.envKeys.length}
+          {#if draft.savedNames.length}
             <label class="tools__check">
               <input
                 type="checkbox"
-                bind:checked={draft.clearEnv}
-                disabled={!!draft.env.trim()}
+                bind:checked={draft.clearSaved}
+                disabled={!!draft.secrets.trim()}
               />
-              <span>Remove all saved variables</span>
+              <span
+                >Remove all saved {draft.transport === "http"
+                  ? "headers"
+                  : "variables"}</span
+              >
             </label>
           {/if}
           <div class="tools__actions">
@@ -467,8 +557,19 @@
       </form>
     {:else}
       <div class="tools__actions">
-        <button class="btn btn--soft" type="button" onclick={startAdd}>
+        <button
+          class="btn btn--soft"
+          type="button"
+          onclick={() => startAdd("stdio")}
+        >
           <Icon name="add" size={18} />Add a tool server
+        </button>
+        <button
+          class="btn btn--soft"
+          type="button"
+          onclick={() => startAdd("http")}
+        >
+          <Icon name="language" size={18} />Add a remote server
         </button>
       </div>
     {/if}

@@ -35,6 +35,7 @@ import {
   launchBrowser,
   waitFor,
 } from "./support/chrome.mjs";
+import { startRemoteMcp } from "./support/fake-mcp-http.mjs";
 import { zipStore } from "./support/zip.mjs";
 
 async function openCard(browser, label) {
@@ -787,6 +788,95 @@ test("MCP tools run over HTTP without blocking other requests and never expose e
     assert.equal(refused.error.code, "SCOPE_DENIED");
   } finally {
     await stopBackend(backend.child);
+  }
+});
+
+test("remote MCP tools run through the backend without blocking other requests", async () => {
+  const remote = await startRemoteMcp("Bearer do-not-leak-me");
+  const backend = await startBackend();
+  key = backend.connectionKey;
+  try {
+    const ok = async (method, params) => {
+      const reply = JSON.parse(
+        (
+          await send(port, {
+            body: JSON.stringify({
+              protocolVersion: 1,
+              id: "mcp",
+              method,
+              params,
+            }),
+            timeout: 15000,
+          })
+        ).text,
+      );
+      assert.equal(
+        reply.error,
+        undefined,
+        `${method}: ${JSON.stringify(reply)}`,
+      );
+      return ResultSchemas[method].parse(reply.result);
+    };
+    const workspaceId = (await ok("workspace.create", { name: "Remote" }))
+      .workspace.id;
+    const canvasId = (await ok("canvas.create", { workspaceId, title: "C" }))
+      .canvas.id;
+    const turnId = "30000000-0000-4000-8000-000000000002";
+    await ok("conversation.start", {
+      workspaceId,
+      canvasId,
+      turnId,
+      prompt: "Help",
+      model: "m",
+      nodeIds: [],
+      anchor: { x: 0, y: 0 },
+    });
+    const { server } = await ok("mcp.server.create", {
+      workspaceId,
+      name: "far",
+      url: remote.url,
+      headers: { Authorization: "Bearer do-not-leak-me" },
+    });
+    const serverId = server.id;
+    assert.deepEqual(remote.requests, []);
+    const enabled = await ok("mcp.server.set_enabled", {
+      workspaceId,
+      serverId,
+      enabled: true,
+    });
+    assert.equal(enabled.server.status, "running");
+    for (const tool of ["lookup", "slow"])
+      await ok("mcp.tool.set_enabled", {
+        workspaceId,
+        serverId,
+        tool,
+        enabled: true,
+      });
+    const listed = JSON.stringify(await ok("mcp.server.list", { workspaceId }));
+    assert.ok(listed.includes("Authorization"));
+    assert.ok(!listed.includes("do-not-leak-me"));
+    const call = (tool) =>
+      ok("mcp.call", {
+        workspaceId,
+        canvasId,
+        turnId,
+        server: "far",
+        tool,
+        arguments: { text: "hi" },
+      });
+    assert.deepEqual(await call("lookup"), { status: "ok", text: "lookup:hi" });
+    const started = Date.now();
+    const slow = call("slow");
+    await delay(150);
+    await ok("canvas.create", { workspaceId, title: "During the call" });
+    assert.ok(
+      Date.now() - started < 1200,
+      "other requests waited for the remote tool",
+    );
+    assert.deepEqual(await slow, { status: "ok", text: "slow:hi" });
+  } finally {
+    await stopBackend(backend.child);
+    await remote.close();
   }
 });
 
@@ -1707,6 +1797,7 @@ test("drawing labels, connections and inspector text edits reopen without Codex"
 test("Settings Tools lists built-in tools and manages MCP servers in the rendered app", async () => {
   const backend = await startBackend();
   key = backend.connectionKey;
+  const remote = await startRemoteMcp("Bearer do-not-show-either");
   let browser;
   const rpc = async (method, params) => {
     const reply = await send(port, {
@@ -1853,9 +1944,97 @@ test("Settings Tools lists built-in tools and manages MCP servers in the rendere
       ),
       true,
     );
+
+    // A remote server: refused with a wrong token, then used after an edit.
+    const press = (label, scope = "") =>
+      evaluate(
+        browser,
+        `[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b) => b.textContent.trim().endsWith(${JSON.stringify(label)})).click()`,
+      );
+    const fill = (address, headers) =>
+      evaluate(
+        browser,
+        `(() => { const [name, url] = document.querySelectorAll('.tools__form input'); const [headers] = document.querySelectorAll('.tools__form textarea'); for (const [el, value] of [[name, 'far'], [url, ${JSON.stringify(address)}], [headers, ${JSON.stringify(headers)}]]) { el.value = value; el.dispatchEvent(new Event('input', {bubbles:true})); } document.querySelector('.tools__form button[type=submit]').click(); })()`,
+      );
+    const far = 'section[aria-label="far"]';
+    await press("Add a remote server");
+    await waitFor(
+      browser,
+      `!!document.querySelector('.tools__form input[inputmode=url]')`,
+      "the remote server form",
+    );
+    await fill("http://example.com/mcp", "");
+    await waitFor(
+      browser,
+      `document.querySelector('.tools__error')?.textContent.includes('Use https://')`,
+      "the refused address",
+    );
+    await fill(remote.url, "do-not-show-either");
+    await waitFor(
+      browser,
+      `document.querySelector('.tools__error')?.textContent.includes('Name: value')`,
+      "the refused header line",
+    );
+    assert.ok(!(await text()).includes("do-not-show-either"));
+    await fill(remote.url, "Authorization: Bearer wrong-token");
+    await waitFor(
+      browser,
+      `!!document.querySelector('${far}')`,
+      "the saved remote server",
+    );
+    assert.ok((await text()).includes(remote.url));
+    assert.deepEqual(remote.requests, [], "saving must not contact the server");
+    await evaluate(
+      browser,
+      `document.querySelector('button[aria-label="far on"]').click()`,
+    );
+    await waitFor(
+      browser,
+      `document.querySelector('${far}').innerText.includes("Couldn't connect") && document.querySelector('${far}').innerText.includes('HTTP 401')`,
+      "the refused token",
+    );
+    await evaluate(
+      browser,
+      `document.querySelector('button[aria-label="far on"]').click()`,
+    );
+    await waitFor(
+      browser,
+      `![...document.querySelectorAll('${far} button')].find((b) => b.textContent.trim() === 'Edit').disabled`,
+      "the remote server turned off",
+    );
+    await press("Edit", far);
+    await waitFor(
+      browser,
+      `document.querySelector('.tools__form input[inputmode=url]')?.value === ${JSON.stringify(remote.url)}`,
+      "the remote server to edit",
+    );
+    await fill(remote.url, "Authorization: Bearer do-not-show-either");
+    await waitFor(
+      browser,
+      `!document.querySelector('.tools__form')`,
+      "the saved edit",
+    );
+    await evaluate(
+      browser,
+      `document.querySelector('button[aria-label="far on"]').click()`,
+    );
+    await waitFor(
+      browser,
+      `document.querySelector('${far}').innerText.includes('Connected') && document.querySelector('${far}').innerText.includes('Looks text up.')`,
+      "the connected server and its tools",
+    );
+    assert.ok(!(await text()).includes("do-not-show-either"));
+    assert.deepEqual(
+      (await rpc("mcp.tools.list", { workspaceId })).tools.map(
+        (tool) => `${tool.server}__${tool.name}`,
+      ),
+      ["fake__echo"],
+      "remote tools start off",
+    );
   } finally {
     await browser?.close();
     await stopBackend(backend.child);
+    await remote.close();
   }
 });
 

@@ -1,10 +1,11 @@
-//! Stdio MCP client for the canvas agent, kept outside the runtime lock.
+//! MCP client for the canvas agent, kept outside the runtime lock.
 //!
 //! `Runtime` is synchronous and both hosts hold it behind one mutex, so a tool call that waits
-//! on a child process must never run inside it. `handle_request` instead runs each request as
-//! short runtime transactions (the `db` closure) around process I/O done here: validate and read
-//! the launch spec, talk to the child, record the outcome. Servers only run when enabled, are
-//! spawned without a shell, and only read-only tools the user enabled can be called.
+//! on a child process or a remote server must never run inside it. `handle_request` instead runs
+//! each request as short runtime transactions (the `db` closure) around I/O done here: validate
+//! and read the launch spec, talk to the server, record the outcome. Servers are only started or
+//! contacted when enabled, and only read-only tools the user enabled can be called. Local servers
+//! are child processes spoken to over stdio, without a shell; remote ones are in `mcp_http`.
 use std::{
     collections::{BTreeMap, HashMap},
     io::{BufRead, BufReader, Read, Write},
@@ -25,6 +26,9 @@ use crate::{
     commands::{mcp_store::MAX_TOOLS, parse},
     store::RuntimeError,
 };
+
+#[path = "mcp_http.rs"]
+pub(crate) mod http;
 
 pub const METHODS: &[&str] = &[
     "mcp.server.list",
@@ -60,29 +64,71 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What the runtime stores for one server, including secrets; never sent to a client.
 struct Launch {
     server_id: String,
-    command: String,
-    args: Vec<String>,
-    env: BTreeMap<String, String>,
+    target: Target,
     enabled: bool,
+    /// Input schema of the tool being called, when the launch is for a call.
+    input_schema: Option<Value>,
+}
+
+enum Target {
+    Process {
+        command: String,
+        args: Vec<String>,
+        env: BTreeMap<String, String>,
+    },
+    Http {
+        url: String,
+        headers: BTreeMap<String, String>,
+    },
 }
 
 impl Launch {
     fn from(value: &Value) -> Result<Self, RuntimeError> {
         let broken = || RuntimeError::new("STORAGE_ERROR", "Stored MCP server is unreadable.");
+        let text = |key: &str| value[key].as_str().map(str::to_owned).ok_or_else(broken);
+        let target = if value["transport"] == "http" {
+            Target::Http {
+                url: text("url")?,
+                headers: serde_json::from_value(value["headers"].clone()).map_err(|_| broken())?,
+            }
+        } else {
+            Target::Process {
+                command: text("command")?,
+                args: serde_json::from_value(value["args"].clone()).map_err(|_| broken())?,
+                env: serde_json::from_value(value["env"].clone()).map_err(|_| broken())?,
+            }
+        };
         Ok(Self {
-            server_id: value["serverId"].as_str().ok_or_else(broken)?.to_owned(),
-            command: value["command"].as_str().ok_or_else(broken)?.to_owned(),
-            args: serde_json::from_value(value["args"].clone()).map_err(|_| broken())?,
-            env: serde_json::from_value(value["env"].clone()).map_err(|_| broken())?,
+            server_id: text("serverId")?,
+            target,
             enabled: value["enabled"].as_bool().unwrap_or(false),
+            input_schema: value.get("inputSchema").cloned(),
         })
+    }
+
+    /// Saved values to hide from diagnostics, longest first so that overlapping ones cannot
+    /// partially survive.
+    fn secrets(&self) -> Vec<String> {
+        let mut secrets: Vec<String> = match &self.target {
+            Target::Process { env, .. } => env
+                .values()
+                .filter(|value| !value.is_empty())
+                .cloned()
+                .collect(),
+            Target::Http { headers, .. } => http::header_secrets(headers),
+        };
+        secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
+        secrets
     }
 }
 
 enum Fail {
     Timeout,
     Exited,
+    /// The server answered with a JSON-RPC error; the connection still works.
     Rpc(String),
+    /// A remote server could not be reached or refused the connection.
+    Remote(String),
 }
 
 impl Fail {
@@ -90,7 +136,7 @@ impl Fail {
         match self {
             Fail::Timeout => "The server did not answer in time.".into(),
             Fail::Exited => "The server exited.".into(),
-            Fail::Rpc(message) => message.clone(),
+            Fail::Rpc(message) | Fail::Remote(message) => message.clone(),
         }
     }
 }
@@ -178,10 +224,18 @@ impl Drop for Client {
 
 impl Client {
     fn spawn(launch: &Launch, stop: Arc<AtomicU64>, generation: u64) -> Result<Self, String> {
-        let mut command = Command::new(&launch.command);
+        let Target::Process {
+            command: program,
+            args,
+            env,
+        } = &launch.target
+        else {
+            return Err("This server isn't a local program.".into());
+        };
+        let mut command = Command::new(program);
         command
-            .args(&launch.args)
-            .envs(&launch.env)
+            .args(args)
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -189,7 +243,7 @@ impl Client {
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command
             .spawn()
-            .map_err(|error| format!("Cannot start {}: {error}", launch.command))?;
+            .map_err(|error| format!("Cannot start {program}: {error}"))?;
         #[cfg(windows)]
         let job = match Job::assign(&child) {
             Ok(job) => job,
@@ -283,14 +337,8 @@ impl Client {
         if buffer.len() == STDERR_CAP {
             // The ring may start partway through a secret (or a UTF-8 character).
             text = text.trim_start_matches('\u{fffd}').to_owned();
-            let mut secrets: Vec<_> = launch
-                .env
-                .values()
-                .filter(|value| !value.is_empty())
-                .collect();
-            secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
-            for secret in secrets {
-                if text.starts_with(secret) {
+            for secret in launch.secrets() {
+                if text.starts_with(&secret) {
                     text.replace_range(..secret.len(), "[REDACTED]");
                     continue;
                 }
@@ -384,15 +432,81 @@ impl Client {
             Instant::now() + HANDSHAKE_TIMEOUT,
         )
     }
+}
 
-    fn list_tools(&mut self) -> Result<Vec<Value>, Fail> {
+/// A server the client is connected to, whichever way it is reached.
+enum Connection {
+    Process(Client),
+    Http(Box<http::HttpClient>),
+}
+
+impl Connection {
+    fn open(
+        launch: &Launch,
+        stop: Arc<AtomicU64>,
+        generation: u64,
+    ) -> Result<Self, (Fail, String)> {
+        let quiet = |fail| (fail, String::new());
+        match &launch.target {
+            Target::Process { .. } => {
+                let mut client = Client::spawn(launch, stop, generation)
+                    .map_err(|message| quiet(Fail::Rpc(message)))?;
+                match client.handshake() {
+                    Ok(()) => Ok(Self::Process(client)),
+                    Err(fail) => {
+                        let tail = client.stderr_tail(launch, &fail);
+                        Err((fail, tail))
+                    }
+                }
+            }
+            Target::Http { url, headers } => {
+                http::HttpClient::connect(url, headers, stop, generation)
+                    .map(|client| Self::Http(Box::new(client)))
+                    .map_err(quiet)
+            }
+        }
+    }
+
+    /// What the server wrote to stderr; a remote server has none.
+    fn stderr_tail(&self, launch: &Launch, fail: &Fail) -> String {
+        match self {
+            Self::Process(client) => client.stderr_tail(launch, fail),
+            Self::Http(_) => String::new(),
+        }
+    }
+
+    fn call(&mut self, launch: &Launch, tool: &str, arguments: Value) -> Result<Value, Fail> {
+        let params = json!({"name": tool, "arguments": arguments});
+        match self {
+            Self::Process(client) => client.request("tools/call", params, CALL_TIMEOUT),
+            Self::Http(client) => client.request(
+                "tools/call",
+                params,
+                launch.input_schema.as_ref(),
+                CALL_TIMEOUT,
+            ),
+        }
+    }
+
+    /// The server's tools, and a note on any that had to be left out.
+    fn list_tools(&mut self) -> Result<(Vec<Value>, String), Fail> {
         let mut tools = Vec::new();
+        let mut skipped = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..8 {
             let params = cursor
                 .as_ref()
                 .map_or(json!({}), |c| json!({ "cursor": c }));
-            let result = self.request("tools/list", params, HANDSHAKE_TIMEOUT)?;
+            let (result, mirrors) = match self {
+                Self::Process(client) => (
+                    client.request("tools/list", params, HANDSHAKE_TIMEOUT)?,
+                    false,
+                ),
+                Self::Http(client) => (
+                    client.request("tools/list", params, None, HANDSHAKE_TIMEOUT)?,
+                    client.mirrors_arguments(),
+                ),
+            };
             for tool in result["tools"].as_array().into_iter().flatten() {
                 let Some(name) = tool["name"].as_str() else {
                     continue;
@@ -400,10 +514,15 @@ impl Client {
                 if tools.len() >= MAX_TOOLS {
                     break;
                 }
+                let schema = object_schema(tool.get("inputSchema"));
+                if let Some(reason) = mirrors.then(|| http::unusable(&schema)).flatten() {
+                    skipped.push(format!("Left out the tool {name}: {reason}."));
+                    continue;
+                }
                 tools.push(json!({
                     "name": name,
                     "description": tool["description"].as_str().unwrap_or(""),
-                    "inputSchema": object_schema(tool.get("inputSchema")),
+                    "inputSchema": schema,
                     // Self-reported; the user's per-tool opt-in is the actual gate.
                     "readOnly": tool["annotations"]["readOnlyHint"] == json!(true),
                 }));
@@ -413,7 +532,7 @@ impl Client {
                 _ => break,
             }
         }
-        Ok(tools)
+        Ok((tools, skipped.join("\n")))
     }
 }
 
@@ -460,7 +579,7 @@ struct State {
 }
 
 struct Server {
-    client: Mutex<Option<Client>>,
+    client: Mutex<Option<Connection>>,
     state: Mutex<State>,
     stop: Arc<AtomicU64>,
 }
@@ -545,15 +664,8 @@ impl McpService {
         } else {
             format!("{message}\n{stderr}")
         };
-        // Match longer values first so overlapping secrets cannot partially survive.
-        let mut secrets: Vec<_> = launch
-            .env
-            .values()
-            .filter(|value| !value.is_empty())
-            .collect();
-        secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
-        for secret in secrets {
-            error = error.replace(secret, "[REDACTED]");
+        for secret in launch.secrets() {
+            error = error.replace(&secret, "[REDACTED]");
         }
         *lock(&server.state) = State {
             status,
@@ -561,17 +673,12 @@ impl McpService {
         };
     }
 
-    fn connect(server: &Server, launch: &Launch, generation: u64) -> Result<Client, String> {
-        let mut client =
-            Client::spawn(launch, server.stop.clone(), generation).map_err(|message| {
-                Self::fail(server, launch, message, String::new());
+    fn connect(server: &Server, launch: &Launch, generation: u64) -> Result<Connection, String> {
+        let client =
+            Connection::open(launch, server.stop.clone(), generation).map_err(|(fail, tail)| {
+                Self::fail(server, launch, fail.message(), tail);
                 SERVER_ERROR.to_owned()
             })?;
-        if let Err(fail) = client.handshake() {
-            let tail = client.stderr_tail(launch, &fail);
-            Self::fail(server, launch, fail.message(), tail);
-            return Err(SERVER_ERROR.to_owned());
-        }
         *lock(&server.state) = State {
             status: "running",
             error: String::new(),
@@ -587,7 +694,10 @@ impl McpService {
         *slot = None;
         let mut client = Self::connect(&server, launch, generation)?;
         match client.list_tools() {
-            Ok(tools) => {
+            Ok((tools, skipped)) => {
+                if !skipped.is_empty() {
+                    Self::note(&server, launch, "running", skipped, String::new());
+                }
                 *slot = Some(client);
                 Ok(tools)
             }
@@ -641,11 +751,7 @@ impl McpService {
             }
         }
         let client = slot.as_mut().expect("connected above");
-        let outcome = match client.request(
-            "tools/call",
-            json!({"name": tool, "arguments": arguments}),
-            CALL_TIMEOUT,
-        ) {
+        let outcome = match client.call(launch, tool, arguments) {
             Ok(result) => {
                 // A working call clears the note an earlier failed call left behind.
                 *lock(&server.state) = State {
@@ -685,10 +791,11 @@ impl McpService {
                     text: SERVER_ERROR.to_owned(),
                 }
             }
-            Err(Fail::Exited) => {
-                let tail = client.stderr_tail(launch, &Fail::Exited);
+            // The next call connects again, so a remote server that comes back is used again.
+            Err(fail @ (Fail::Exited | Fail::Remote(_))) => {
+                let tail = client.stderr_tail(launch, &fail);
                 *slot = None;
-                Self::fail(&server, launch, Fail::Exited.message(), tail);
+                Self::fail(&server, launch, fail.message(), tail);
                 Outcome {
                     status: "error",
                     text: SERVER_ERROR.to_owned(),
@@ -903,10 +1010,13 @@ mod tests {
     fn launch(command: &str, args: &[&str]) -> Launch {
         Launch {
             server_id: "s".into(),
-            command: command.into(),
-            args: args.iter().map(|a| (*a).to_owned()).collect(),
-            env: BTreeMap::new(),
+            target: Target::Process {
+                command: command.into(),
+                args: args.iter().map(|a| (*a).to_owned()).collect(),
+                env: BTreeMap::new(),
+            },
             enabled: true,
+            input_schema: None,
         }
     }
 
@@ -969,19 +1079,18 @@ mod tests {
     fn stop_interrupts_a_call_holding_the_client_lock() {
         let service = McpService::new();
         let server = service.server("s");
-        *lock(&server.client) =
-            Some(Client::spawn(&launch("sleep", &["30"]), server.stop.clone(), 0).unwrap());
+        let sleeping = launch("sleep", &["30"]);
+        *lock(&server.client) = Some(Connection::Process(
+            Client::spawn(&sleeping, server.stop.clone(), 0).unwrap(),
+        ));
         thread::scope(|scope| {
             let (started, ready) = mpsc::channel();
             let server = server.clone();
             let call = scope.spawn(move || {
                 let mut slot = lock(&server.client);
                 started.send(()).unwrap();
-                let result = slot.as_mut().unwrap().request(
-                    "tools/call",
-                    json!({"text": "x".repeat(2 * 1024 * 1024)}),
-                    CALL_TIMEOUT,
-                );
+                let arguments = json!({"text": "x".repeat(2 * 1024 * 1024)});
+                let result = slot.as_mut().unwrap().call(&sleeping, "t", arguments);
                 assert!(matches!(result, Err(Fail::Exited)));
             });
             ready.recv().unwrap();

@@ -38,6 +38,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "portable-pty",
+ "reqwest 0.12.28",
  "rusqlite",
  "serde",
  "serde_json",

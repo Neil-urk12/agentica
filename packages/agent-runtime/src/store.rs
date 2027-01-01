@@ -34,6 +34,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_v17.sql"),
     include_str!("schema_v18.sql"),
     include_str!("schema_v19.sql"),
+    include_str!("schema_v20.sql"),
 ];
 pub const STORAGE_VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -1828,6 +1829,60 @@ mod tests {
             .conn
             .execute("UPDATE workspace SET name = 'After'", [])
             .unwrap();
+    }
+
+    #[test]
+    fn stdio_mcp_servers_survive_the_remote_server_migration() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("workspace.sqlite3");
+        let mut conn = connect(&path, true).unwrap();
+        let tx = conn.transaction().unwrap();
+        migrate(&tx, 0, &MIGRATIONS[..19]).unwrap();
+        tx.execute_batch(
+            "INSERT INTO mcp_server (id, name, transport, command, args, env, enabled)
+                VALUES ('m', 'docs', 'stdio', 'npx', '[\"-y\"]', '{\"KEY\":\"v\"}', 1);
+            INSERT INTO mcp_tool VALUES ('m', 'echo', 'Echo', '{}', 1, 1);",
+        )
+        .unwrap();
+        migrate(&tx, 19, MIGRATIONS).unwrap();
+        tx.commit().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let row: (String, String, String, String, bool, String, String) = conn
+            .query_row(
+                "SELECT transport, command, args, env, enabled, url, headers FROM mcp_server",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        let text = |value: &str| value.to_owned();
+        assert_eq!(
+            row,
+            (
+                text("stdio"),
+                text("npx"),
+                text("[\"-y\"]"),
+                text("{\"KEY\":\"v\"}"),
+                true,
+                text(""),
+                text("{}")
+            )
+        );
+        // The rebuilt table is still the one the tools belong to.
+        conn.execute("DELETE FROM mcp_server", []).unwrap();
+        let tools: i64 = conn
+            .query_row("SELECT count(*) FROM mcp_tool", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tools, 0);
     }
 
     /// A workspace with a text artifact placed on a canvas, an attached file,

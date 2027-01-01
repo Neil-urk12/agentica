@@ -4,7 +4,8 @@
 //! through `Runtime::mcp_internal`; the `mcp.internal.*` methods return launch secrets and are
 //! never listed in `METHODS`, so they cannot be called over RPC.
 use super::*;
-use std::collections::BTreeMap;
+use crate::mcp::http::{endpoint, header_problem};
+use std::collections::{BTreeMap, HashSet};
 
 const MAX_SERVERS: i64 = 32;
 const MAX_NAME: usize = 32;
@@ -14,6 +15,10 @@ const MAX_ARG: usize = 1024;
 const MAX_ENV: usize = 32;
 const MAX_ENV_KEY: usize = 128;
 const MAX_ENV_VALUE: usize = 4096;
+const MAX_URL: usize = 2048;
+const MAX_HEADERS: usize = 16;
+const MAX_HEADER_NAME: usize = 128;
+const MAX_HEADER_VALUE: usize = 4096;
 pub(crate) const MAX_TOOLS: usize = 128;
 const MAX_TOOL_NAME: usize = 128;
 const MAX_DESCRIPTION: usize = 512;
@@ -25,14 +30,17 @@ struct Workspace {
     workspace_id: String,
 }
 
+/// `command`, `args` and `env` for a local program, or `url` and `headers` for a remote server.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Create {
     workspace_id: String,
     name: String,
-    command: String,
-    args: Vec<String>,
-    env: BTreeMap<String, String>,
+    command: Option<String>,
+    args: Option<Vec<String>>,
+    env: Option<BTreeMap<String, String>>,
+    url: Option<String>,
+    headers: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +53,22 @@ struct Update {
     args: Option<Vec<String>>,
     /// Replaces every variable; absent keeps them, since values are never returned.
     env: Option<BTreeMap<String, String>>,
+    url: Option<String>,
+    /// Replaces every header; absent keeps them, like `env`.
+    headers: Option<BTreeMap<String, String>>,
+}
+
+/// How a stored server is reached. A server never changes from one kind to the other.
+enum Target {
+    Stdio {
+        command: String,
+        args: Vec<String>,
+        env: BTreeMap<String, String>,
+    },
+    Http {
+        url: String,
+        headers: BTreeMap<String, String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -161,6 +185,136 @@ fn valid_launch(
     Ok(())
 }
 
+/// The address as it is stored and contacted.
+fn valid_remote(url: &str, headers: &BTreeMap<String, String>) -> Result<String, RuntimeError> {
+    if units(url) > MAX_URL {
+        return Err(invalid("The address can have up to 2048 characters."));
+    }
+    let url = endpoint(url).map_err(invalid)?.to_string();
+    if headers.len() > MAX_HEADERS
+        || headers
+            .iter()
+            .any(|(k, v)| units(k) > MAX_HEADER_NAME || units(v) > MAX_HEADER_VALUE)
+    {
+        return Err(invalid(
+            "Use at most 16 headers with values up to 4096 characters.",
+        ));
+    }
+    let mut names = HashSet::new();
+    for (name, value) in headers {
+        if let Some(problem) = header_problem(name, value) {
+            return Err(invalid(problem));
+        }
+        if !names.insert(name.to_ascii_lowercase()) {
+            return Err(invalid("Use each header name once."));
+        }
+    }
+    Ok(url)
+}
+
+impl Target {
+    /// Check the limits, and settle a remote address in the form it will be contacted at.
+    fn checked(self) -> Result<Self, RuntimeError> {
+        match self {
+            Self::Stdio { command, args, env } => {
+                valid_launch(&command, &args, &env)?;
+                Ok(Self::Stdio { command, args, env })
+            }
+            Self::Http { url, headers } => {
+                let url = valid_remote(&url, &headers)?;
+                Ok(Self::Http { url, headers })
+            }
+        }
+    }
+
+    fn load(tx: &Transaction, server_id: &str) -> Result<Self, RuntimeError> {
+        let broken = |_| RuntimeError::new("STORAGE_ERROR", "Stored MCP server is unreadable.");
+        let (transport, command, args, env, url, headers) = tx.query_row(
+            "SELECT transport, command, args, env, url, headers FROM mcp_server WHERE id = ?1",
+            [server_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            },
+        )?;
+        Ok(if transport == "http" {
+            Self::Http {
+                url,
+                headers: serde_json::from_str(&headers).map_err(broken)?,
+            }
+        } else {
+            Self::Stdio {
+                command,
+                args: serde_json::from_str(&args).map_err(broken)?,
+                env: serde_json::from_str(&env).map_err(broken)?,
+            }
+        })
+    }
+
+    /// Values of the `transport, command, args, env, url, headers` columns.
+    fn columns(&self) -> [String; 6] {
+        let (none, empty) = (String::new(), || "{}".to_owned());
+        match self {
+            Self::Stdio { command, args, env } => [
+                "stdio".into(),
+                command.clone(),
+                json!(args).to_string(),
+                json!(env).to_string(),
+                none,
+                empty(),
+            ],
+            Self::Http { url, headers } => [
+                "http".into(),
+                none,
+                "[]".into(),
+                empty(),
+                url.clone(),
+                json!(headers).to_string(),
+            ],
+        }
+    }
+
+    /// This target with an update's fields in place of its own.
+    fn updated(self, p: &mut Update) -> Result<Self, RuntimeError> {
+        let local = p.command.is_some() || p.args.is_some() || p.env.is_some();
+        let remote = p.url.is_some() || p.headers.is_some();
+        match self {
+            Self::Stdio { command, args, env } if !remote => Ok(Self::Stdio {
+                command: p.command.take().unwrap_or(command),
+                args: p.args.take().unwrap_or(args),
+                env: p.env.take().unwrap_or(env),
+            }),
+            Self::Http { url, headers } if !local => {
+                let next = p.url.take().unwrap_or_else(|| url.clone());
+                // Saved headers are for the server they were entered for. Without this, a changed
+                // address would quietly hand them to another one.
+                let moved = match (endpoint(&url), endpoint(&next)) {
+                    (Ok(old), Ok(new)) => old.origin() != new.origin(),
+                    _ => false,
+                };
+                if moved && !headers.is_empty() && p.headers.is_none() {
+                    return Err(invalid(
+                        "This address is another server. Enter its headers again, or remove the saved ones.",
+                    ));
+                }
+                Ok(Self::Http {
+                    url: next,
+                    headers: p.headers.take().unwrap_or(headers),
+                })
+            }
+            _ => Err(invalid(
+                "A server can't change between a local program and a remote address. Add a new one.",
+            )),
+        }
+    }
+}
+
 fn exists(tx: &Transaction, server_id: &str) -> Result<bool, RuntimeError> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM mcp_server WHERE id = ?1)",
@@ -190,18 +344,13 @@ fn parse_json(text: String) -> Value {
     serde_json::from_str(&text).unwrap_or(Value::Null)
 }
 
-/// The server as clients see it: environment names only, never values.
+/// The server as clients see it: names of variables and headers only, never values.
 fn view(tx: &Transaction, server_id: &str) -> Result<Value, RuntimeError> {
-    let (name, command, args, env, enabled): (String, String, String, String, bool) = tx
-        .query_row(
-            "SELECT name, command, args, env, enabled FROM mcp_server WHERE id = ?1",
-            [server_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
-    let env_keys: Vec<String> = parse_json(env)
-        .as_object()
-        .map(|o| o.keys().cloned().collect())
-        .unwrap_or_default();
+    let (name, enabled): (String, bool) = tx.query_row(
+        "SELECT name, enabled FROM mcp_server WHERE id = ?1",
+        [server_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     let mut statement = tx.prepare(
         "SELECT name, description, read_only, enabled FROM mcp_tool WHERE server_id = ?1 ORDER BY name",
     )?;
@@ -215,23 +364,35 @@ fn view(tx: &Transaction, server_id: &str) -> Result<Value, RuntimeError> {
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({
-        "id": server_id, "name": name, "transport": "stdio", "command": command,
-        "args": parse_json(args), "envKeys": env_keys, "enabled": enabled, "tools": tools,
-    }))
+    let keys = |values: &BTreeMap<String, String>| values.keys().cloned().collect::<Vec<_>>();
+    Ok(match Target::load(tx, server_id)? {
+        Target::Stdio { command, args, env } => json!({
+            "id": server_id, "name": name, "transport": "stdio", "command": command,
+            "args": args, "envKeys": keys(&env), "enabled": enabled, "tools": tools,
+        }),
+        Target::Http { url, headers } => json!({
+            "id": server_id, "name": name, "transport": "http", "url": url,
+            "headerNames": keys(&headers), "enabled": enabled, "tools": tools,
+        }),
+    })
 }
 
 fn launch(tx: &Transaction, server_id: &str) -> Result<Value, RuntimeError> {
-    let (name, command, args, env, enabled): (String, String, String, String, bool) = tx
-        .query_row(
-            "SELECT name, command, args, env, enabled FROM mcp_server WHERE id = ?1",
-            [server_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
-    Ok(
-        json!({ "serverId": server_id, "name": name, "command": command, "args": parse_json(args),
-            "env": parse_json(env), "enabled": enabled }),
-    )
+    let (name, enabled): (String, bool) = tx.query_row(
+        "SELECT name, enabled FROM mcp_server WHERE id = ?1",
+        [server_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(match Target::load(tx, server_id)? {
+        Target::Stdio { command, args, env } => json!({
+            "serverId": server_id, "name": name, "transport": "stdio", "command": command,
+            "args": args, "env": env, "enabled": enabled,
+        }),
+        Target::Http { url, headers } => json!({
+            "serverId": server_id, "name": name, "transport": "http", "url": url,
+            "headers": headers, "enabled": enabled,
+        }),
+    })
 }
 
 pub(super) fn call(tx: &Transaction, method: &str, params: Value) -> Result<Value, RuntimeError> {
@@ -253,7 +414,18 @@ pub(super) fn call(tx: &Transaction, method: &str, params: Value) -> Result<Valu
             let p: Create = parse(params)?;
             id("workspaceId", &p.workspace_id)?;
             valid_name(&p.name)?;
-            valid_launch(&p.command, &p.args, &p.env)?;
+            let target = match (p.command, p.args, p.env, p.url, p.headers) {
+                (Some(command), Some(args), Some(env), None, None) => {
+                    Target::Stdio { command, args, env }
+                }
+                (None, None, None, Some(url), Some(headers)) => Target::Http { url, headers },
+                _ => {
+                    return Err(invalid(
+                        "Give either command, args and env, or url and headers.",
+                    ))
+                }
+            }
+            .checked()?;
             let count: i64 = tx.query_row("SELECT count(*) FROM mcp_server", [], |r| r.get(0))?;
             if count >= MAX_SERVERS {
                 return Err(invalid("Remove a server before adding another (limit 32)."));
@@ -265,14 +437,15 @@ pub(super) fn call(tx: &Transaction, method: &str, params: Value) -> Result<Valu
                     "A server with this name already exists.",
                 ));
             }
+            let [transport, command, args, env, url, headers] = target.columns();
             tx.execute(
-                "INSERT INTO mcp_server(id, name, transport, command, args, env) VALUES (?1, ?2, 'stdio', ?3, ?4, ?5)",
-                (&server_id, &p.name, &p.command, json!(p.args).to_string(), json!(p.env).to_string()),
+                "INSERT INTO mcp_server(id, name, transport, command, args, env, url, headers) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                (&server_id, &p.name, transport, command, args, env, url, headers),
             )?;
             Ok(json!({ "server": view(tx, &server_id)? }))
         }
         "mcp.server.update" => {
-            let p: Update = parse(params)?;
+            let mut p: Update = parse(params)?;
             id("workspaceId", &p.workspace_id)?;
             require(tx, &p.server_id)?;
             let enabled: bool = tx.query_row(
@@ -286,38 +459,26 @@ pub(super) fn call(tx: &Transaction, method: &str, params: Value) -> Result<Valu
                     "Turn the server off before editing it.",
                 ));
             }
-            let (name, command, args, env): (String, String, String, String) = tx.query_row(
-                "SELECT name, command, args, env FROM mcp_server WHERE id = ?1",
+            let name: String = tx.query_row(
+                "SELECT name FROM mcp_server WHERE id = ?1",
                 [&p.server_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| r.get(0),
             )?;
-            let name = p.name.unwrap_or(name);
-            let command = p.command.unwrap_or(command);
-            let args: Vec<String> = p
-                .args
-                .unwrap_or_else(|| serde_json::from_str(&args).unwrap_or_default());
-            let env: BTreeMap<String, String> = p
-                .env
-                .unwrap_or_else(|| serde_json::from_str(&env).unwrap_or_default());
+            let name = p.name.take().unwrap_or(name);
             valid_name(&name)?;
-            valid_launch(&command, &args, &env)?;
+            let target = Target::load(tx, &p.server_id)?.updated(&mut p)?.checked()?;
             if name_taken(tx, &name, &p.server_id)? {
                 return Err(RuntimeError::new(
                     "CONFLICT",
                     "A server with this name already exists.",
                 ));
             }
+            let [_, command, args, env, url, headers] = target.columns();
             tx.execute(
-                "UPDATE mcp_server SET name = ?2, command = ?3, args = ?4, env = ?5 WHERE id = ?1",
-                (
-                    &p.server_id,
-                    &name,
-                    &command,
-                    json!(args).to_string(),
-                    json!(env).to_string(),
-                ),
+                "UPDATE mcp_server SET name = ?2, command = ?3, args = ?4, env = ?5, url = ?6, headers = ?7 WHERE id = ?1",
+                (&p.server_id, &name, command, args, env, url, headers),
             )?;
-            // A changed command may expose different tools; they are listed again on enable.
+            // A changed command or address may expose different tools; they are listed again on enable.
             tx.execute("DELETE FROM mcp_tool WHERE server_id = ?1", [&p.server_id])?;
             Ok(json!({ "server": view(tx, &p.server_id)? }))
         }
@@ -465,16 +626,19 @@ pub(super) fn call(tx: &Transaction, method: &str, params: Value) -> Result<Valu
                     "That tool is not enabled. Only enabled read-only tools can be called.",
                 )
             };
-            let server_id: Option<String> = tx
+            let found: Option<(String, String)> = tx
                 .query_row(
-                    "SELECT s.id FROM mcp_server s JOIN mcp_tool t ON t.server_id = s.id
+                    "SELECT s.id, t.input_schema FROM mcp_server s JOIN mcp_tool t ON t.server_id = s.id
                      WHERE s.name = ?1 AND t.name = ?2
                        AND s.enabled = 1 AND t.enabled = 1 AND t.read_only = 1",
                     (&p.server, &p.tool),
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
-            launch(tx, &server_id.ok_or_else(denied)?)
+            let (server_id, schema) = found.ok_or_else(denied)?;
+            let mut launch = launch(tx, &server_id)?;
+            launch["inputSchema"] = parse_json(schema);
+            Ok(launch)
         }
         "mcp.internal.record" => {
             let p: Record = parse(params)?;
@@ -517,6 +681,10 @@ mod tests {
                 "env": MAX_ENV,
                 "envKey": MAX_ENV_KEY,
                 "envValue": MAX_ENV_VALUE,
+                "url": MAX_URL,
+                "headers": MAX_HEADERS,
+                "headerName": MAX_HEADER_NAME,
+                "headerValue": MAX_HEADER_VALUE,
                 "tools": MAX_TOOLS,
                 "toolName": MAX_TOOL_NAME,
                 "description": MAX_DESCRIPTION,
