@@ -37,7 +37,7 @@ This page describes what is built today. Decisions and their reasoning live in t
         ├───────────────┬────────────────┬────────────────┤
         │ SQLite store  │ Sessions       │ Outside lock   │
         │ one writer    │ PTY, attention │ Git (Changes)  │
-        │ per workspace │ paste, paging  │ stdio MCP      │
+        │ per workspace │ paste, paging  │ MCP client     │
         └───────────────┴────────────────┴────────────────┘
 ```
 
@@ -55,7 +55,7 @@ An interactive diagram of the launch modes and connection lifecycle is in
 | Storage          | `store.rs`, `schema_v*.sql`                            | SQLite (`rusqlite`, bundled)                                | Workspaces, canvases, nodes, conversations, projects, tasks, review feedback, MCP config. Versioned migrations; one writer per workspace. |
 | Sessions         | `sessions/`, `sessions.rs`                             | `portable-pty`, pidfds (Linux)                              | Terminal and CLI agent tiles: launch, output paging, bracketed paste, attention signals (BEL, OSC 9, exit), cleanup on shutdown.          |
 | Changes          | `changes.rs`, `review.rs`                              | `git` CLI                                                   | Read-only Git status and diffs for a project, plus stored review feedback.                                                                |
-| MCP client       | `mcp.rs`, `mcp_store.rs`                               | Model Context Protocol over stdio                           | Starts user-configured tool servers and forwards read-only tool calls from the canvas agent.                                              |
+| MCP client       | `mcp.rs`, `mcp_http.rs`, `mcp_store.rs`                | Model Context Protocol over stdio and HTTP (`reqwest`)      | Starts or contacts user-configured tool servers and forwards read-only tool calls from the canvas agent.                                  |
 | Protocol         | `packages/protocol`                                    | TypeScript, Zod                                             | Request/response schemas and limits. Mirrors `contracts.rs`; fixtures in `tests/fixtures` check both sides agree.                         |
 | Landing page     | `apps/landing`                                         | Vite, static HTML                                           | Marketing site. Talks to nothing.                                                                                                         |
 
@@ -76,7 +76,8 @@ and the runtime protocol.
 | `tasks.rs`        | User-owned task state on text nodes; the agent cannot read or write it |
 | `changes.rs`      | Git status and diffs, run outside the workspace lock                   |
 | `review.rs`       | Changes review feedback records                                        |
-| `mcp.rs`          | Stdio MCP processes, kept outside the runtime lock                     |
+| `mcp.rs`          | MCP servers and local server processes, outside the runtime lock       |
+| `mcp_http.rs`     | Streamable HTTP connection to one remote MCP server                    |
 | `sessions/`       | PTY launch, output pages, paste, attention, Linux process cleanup      |
 
 ## Request flow
@@ -119,9 +120,14 @@ because any code in the webview can call `/rpc` directly.
 - **Canvas files** are copied into SQLite in ordered chunks and read on demand
   for previews. Only their extracted text can enter canvas context; file bytes
   never reach a provider prompt.
-- **Sessions and MCP servers** run as the user with the user's permissions. A
+- **Sessions and local MCP servers** run as the user with the user's permissions. A
   project folder is the working directory, not a sandbox. Agentica never answers
   an agent's prompts for it.
+- **Remote MCP servers** are contacted by the runtime, never by the webview, and only
+  at the address the user saved: HTTPS, or HTTP on this computer. Redirects are
+  refused, and saved headers must be entered again when the address moves to another
+  origin, so a credential only reaches the server it was entered for. Header values
+  are never returned to the UI and are removed from everything the server sends back.
 - **Agent-reported state** is opt-in per supported agent (Claude Code only) and
   stored machine-locally in `agent-state.json`, never in a workspace. When on,
   Start adds `--settings <file>` naming fixed hooks Agentica writes under

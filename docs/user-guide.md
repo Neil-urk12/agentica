@@ -317,31 +317,52 @@ so the next one starts at once, then releases it.
 
 ## Tools from MCP servers
 
-**Settings › Tools** lists the built-in canvas tools and lets you add local
-programs that provide more tools over the
-[Model Context Protocol](https://modelcontextprotocol.io) (stdio only).
+**Settings › Tools** lists the built-in canvas tools and lets you add more over the
+[Model Context Protocol](https://modelcontextprotocol.io), from local programs or
+from remote servers. Servers are saved with the open workspace.
 
-A server is a command, one argument per line, and optional `NAME=value`
-variables. It is saved with the open workspace, started without a shell, and runs
+**Add a tool server** is for a program on your computer: a command, one argument per
+line, and optional `NAME=value` variables. It is started without a shell and runs
 with your user permissions. **Add only programs you trust.**
 
-- A server starts when you turn it on; its tools are listed then. Every tool
-  starts off.
+**Add a remote server** is for a server at a web address: the address, and optional
+`Name: value` headers, one per line, for an access token or key (for example
+`Authorization: Bearer …`). What the assistant sends to its tools, which can include
+text from your canvas, goes to that server. **Add only servers you trust.**
+
+- A server starts, or is contacted, when you turn it on; its tools are listed then.
+  Every tool starts off.
 - Only tools the server marks read-only (`readOnlyHint`) can be turned on. That
   mark is the server's own claim; your per-tool switch is the real gate and is
   checked on every call.
 - Enabled tools reach the model as `server__tool`. Each call has a 30 s limit and
   a 32 KiB result cap. Results are treated as untrusted data. **Cancel** ends the
   turn without waiting for a pending call.
-- Variable values are stored in plain text in the workspace database. They are
-  never shown again, never sent to the model, and redacted from errors in
-  Settings. The model only sees a generic failure.
-- Turning a server off, deleting it or its workspace, or stopping the app stops
-  the server and every process it started.
+- Variable and header values are stored in plain text in the workspace database, and
+  so in its backups. They are never shown again, never sent to the model, and
+  redacted from errors in Settings. The model only sees a generic failure.
+- Turning a server off, deleting it or its workspace, or stopping the app stops a
+  local server and every process it started, and closes a remote connection.
 
-**Status:** validated with test servers in browser mode on Linux. The desktop app
-uses the same code but has not been tested against a real server. Remote (HTTP)
-servers, tools that change data, and per-project servers are planned.
+For remote servers only:
+
+- The address must use `https://`. Plain `http://` works only for a server on this
+  computer (`localhost`, `127.0.0.1`, or `[::1]`). The address stays visible, so
+  keep keys out of it.
+- Redirects are not followed, so headers can't end up at another site. Settings
+  shows where the server pointed; change the address if you trust that one.
+- Moving a saved server to another site or port needs its headers typed again, or
+  removed.
+- Signing in through a browser (OAuth) is not supported yet. Many services that use
+  it also accept an access token in a header.
+- Streamable HTTP servers work, both current (`2026-07-28`) and older ones. The
+  older HTTP+SSE transport does not.
+- Certificates are checked against a built-in list of public authorities. A server
+  with a private or company certificate is refused.
+
+**Status:** both kinds are validated with test servers in browser mode on Linux. The
+desktop app uses the same code but has not been tested against a real server. Tools
+that change data, per-project servers, and browser sign-in are planned.
 
 ## Projects and native sessions
 

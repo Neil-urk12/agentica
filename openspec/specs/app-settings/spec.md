@@ -186,12 +186,13 @@ loses no configuration.
 ### Requirement: Tools section lists agent tools and manages MCP servers
 
 The **Tools** section SHALL list the built-in canvas agent tools as always on and not changeable,
-then each configured MCP server with its name, command, enable switch, status (stopped, running,
-or error with the last stderr lines), and its tools. Each tool SHALL show its description and a
+then each configured MCP server with its name, command or address, enable switch, status (stopped,
+running, or error with the last stderr lines or the reason a remote server could not be used), and
+its tools. Each tool SHALL show its description and a
 badge, with a switch that is enabled only for tools the server reports as read-only; a tool that
 is not read-only SHALL have a disabled switch and a plain-language reason. The section SHALL let
-the user add, edit, remove, and refresh servers, and SHALL show a server's full command before it
-is first enabled. Changes SHALL save immediately.
+the user add, edit, remove, and refresh local and remote servers, and SHALL show a server's full
+command or address before it is first enabled. Saved variable and header values SHALL NOT be shown. Changes SHALL save immediately.
 
 #### Scenario: Built-in tools are shown
 
@@ -217,6 +218,11 @@ is first enabled. Changes SHALL save immediately.
 
 - **WHEN** the user turns on a server that has never been enabled
 - **THEN** the full command line is visible next to the switch
+
+#### Scenario: Remote server is added
+
+- **WHEN** the user adds a remote server with a header
+- **THEN** it is listed, turned off, with its address and the header's name but not its value
 
 ### Requirement: Two selectable layout presets
 
