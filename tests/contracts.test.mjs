@@ -691,6 +691,62 @@ test("mcp configuration is bounded and its results never carry env values", () =
   );
 });
 
+test("remote mcp servers are bounded, never mixed with local ones, and hide header values", () => {
+  const workspaceId = "00000000-0000-4000-8000-000000000001";
+  const valid = (method, params) =>
+    RuntimeRequestSchema.safeParse({
+      protocolVersion: 1,
+      id: "mcp",
+      method,
+      params: { workspaceId, ...params },
+    }).success;
+  const remote = {
+    name: "docs",
+    url: "https://example.com/mcp",
+    headers: { Authorization: "Bearer x" },
+  };
+  const create = (patch) => valid("mcp.server.create", { ...remote, ...patch });
+  assert.equal(create({}), true);
+  assert.equal(create({ url: "" }), false);
+  assert.equal(
+    create({ url: `https://a/${"x".repeat(MCP_LIMITS.url)}` }),
+    false,
+  );
+  assert.equal(create({ headers: undefined }), false);
+  assert.equal(create({ headers: { "X-A": "" } }), false);
+  assert.equal(
+    create({
+      headers: Object.fromEntries(
+        Array.from({ length: 17 }, (_, n) => [`X-${n}`, "v"]),
+      ),
+    }),
+    false,
+  );
+  assert.equal(create({ command: "npx" }), false);
+  const serverId = workspaceId;
+  assert.equal(valid("mcp.server.update", { serverId, url: remote.url }), true);
+  assert.equal(valid("mcp.server.update", { serverId, headers: {} }), true);
+
+  const server = {
+    id: workspaceId,
+    name: "docs",
+    transport: "http",
+    url: remote.url,
+    headerNames: ["Authorization"],
+    enabled: false,
+    status: "stopped",
+    error: "",
+    tools: [],
+  };
+  const result = (patch) =>
+    ResultSchemas["mcp.server.create"].safeParse({
+      server: { ...server, ...patch },
+    }).success;
+  assert.equal(result({}), true);
+  assert.equal(result({ headers: remote.headers }), false);
+  assert.equal(result({ transport: "stdio" }), false);
+});
+
 test("normalized run events enforce correlation, bounds, and cancellation ordering", () => {
   const fixtures = JSON.parse(
     readFileSync(
