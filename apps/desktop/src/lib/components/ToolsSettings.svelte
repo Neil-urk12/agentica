@@ -168,6 +168,7 @@
 
   function parsePairs(text: string, separator: "=" | ":") {
     const pairs: Record<string, string> = {};
+    const names = new Set<string>();
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       const at = line.indexOf(separator);
@@ -178,9 +179,17 @@
             ? "Each variable needs the form NAME=value."
             : "Each header needs the form Name: value.",
         );
-      const value = line.slice(at + 1);
-      pairs[line.slice(0, at).trim()] =
-        separator === ":" ? value.trim() : value;
+      const name = line.slice(0, at).trim();
+      let value = line.slice(at + 1);
+      if (separator === ":") {
+        value = value.trim();
+        if (!value)
+          throw new Error("Each header needs a value after its name.");
+        if (names.has(name.toLowerCase()))
+          throw new Error("Use each header name once.");
+        names.add(name.toLowerCase());
+      }
+      pairs[name] = value;
     }
     return pairs;
   }
