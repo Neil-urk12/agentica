@@ -25,7 +25,7 @@ installers and publishes the release. Keep validation evidence in the
   saved headers must be typed again when the address moves to another site, so a
   token only reaches the server it was entered for. Header values are stored in
   plain text in the workspace database like variables, never shown again, and
-  removed from errors and tool results.
+  removed from errors and tool results when they have 8 characters or more.
 - The client speaks Streamable HTTP as of MCP `2026-07-28`, which drops the
   handshake and sessions, and falls back to the handshake for older servers. The
   deprecated HTTP+SSE transport is not supported.

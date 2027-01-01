@@ -127,7 +127,8 @@ because any code in the webview can call `/rpc` directly.
   at the address the user saved: HTTPS, or HTTP on this computer. Redirects are
   refused, and saved headers must be entered again when the address moves to another
   origin, so a credential only reaches the server it was entered for. Header values
-  are never returned to the UI and are removed from everything the server sends back.
+  are never returned to the UI. Values of 8 characters or more are removed from results,
+  tool descriptions, and errors; tool names and input schemas are left as they are.
 - **Agent-reported state** is opt-in per supported agent (Claude Code only) and
   stored machine-locally in `agent-state.json`, never in a workspace. When on,
   Start adds `--settings <file>` naming fixed hooks Agentica writes under
