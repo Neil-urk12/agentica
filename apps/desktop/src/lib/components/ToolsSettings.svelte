@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { McpServer } from "@agentica/protocol";
-  import { BUILTIN_TOOLS, mcpToolName } from "../agent-tools";
+  import { BUILTIN_TOOLS, cutText, mcpToolName } from "../agent-tools";
   import { callRuntime, RuntimeCallError } from "../runtime";
   import Icon from "./Icon.svelte";
 
@@ -361,7 +361,17 @@
                         ? "Only reads"
                         : "Can change things"}</span
                     >
-                    {#if tool.description}<p>{tool.description}</p>{/if}
+                    {#if tool.description}
+                      {@const short = cutText(tool.description, 240)}
+                      <p>{short}</p>
+                      {#if short !== tool.description}
+                        <!-- The model reads all of it, so all of it can be checked here. -->
+                        <details>
+                          <summary>Full description</summary>
+                          <p class="tool__full">{tool.description}</p>
+                        </details>
+                      {/if}
+                    {/if}
                     {#if !tool.readOnly}
                       <p class="setting__hint">
                         Only tools that just read can be turned on.
@@ -632,6 +642,18 @@
     margin: 0.25rem 0 0;
     font-size: 0.85rem;
     color: var(--muted);
+  }
+
+  .tool summary {
+    margin-top: 0.25rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .tool .tool__full {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .tool__head {

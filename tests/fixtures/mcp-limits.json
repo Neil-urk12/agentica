@@ -13,6 +13,6 @@
   "headerValue": 4096,
   "tools": 128,
   "toolName": 128,
-  "description": 512,
+  "description": 4096,
   "resultBytes": 32768
 }

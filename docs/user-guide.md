@@ -335,6 +335,9 @@ text from your canvas, goes to that server. **Add only servers you trust.**
 - Only tools the server marks read-only (`readOnlyHint`) can be turned on. That
   mark is the server's own claim; your per-tool switch is the real gate and is
   checked on every call.
+- Settings shortens a long tool description; **Full description** shows the rest. The
+  model gets up to 4,096 characters of it, or 1,024 on Azure OpenAI, which refuses
+  more. For a server added in an earlier version, use **Refresh tools** once.
 - Enabled tools reach the model as `server__tool`. Each call has a 30 s limit, plus
   up to 20 s when the server must be started or contacted first, and a 32 KiB result
   cap. Results are treated as untrusted data. **Cancel** ends the turn without waiting

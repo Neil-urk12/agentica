@@ -33,12 +33,29 @@ export function offeredMcpTools(tools: McpTool[]) {
   return offered;
 }
 
-export function mcpToolSpecs(offered: Map<string, McpTool>) {
+/** Text of at most `max` characters; a cut one ends in an ellipsis. */
+export function cutText(text: string, max: number) {
+  if (text.length <= max) return text;
+  // An emoji cut in half would leave a character no server can read.
+  return `${text
+    .slice(0, max - 1)
+    .replace(/[\uD800-\uDBFF]$/, "")
+    .trimEnd()}…`;
+}
+
+/** `maxDescription` is for providers that refuse a longer tool description. */
+export function mcpToolSpecs(
+  offered: Map<string, McpTool>,
+  maxDescription = Infinity,
+) {
   return [...offered].map(([name, tool]) => ({
     type: "function",
     function: {
       name,
-      description: tool.description || `Read-only tool from ${tool.server}.`,
+      description: cutText(
+        tool.description || `Read-only tool from ${tool.server}.`,
+        maxDescription,
+      ),
       parameters: tool.inputSchema,
     },
   }));

@@ -472,7 +472,7 @@ export const MCP_LIMITS = {
   headerValue: 4096,
   tools: 128,
   toolName: 128,
-  description: 512,
+  description: 4096,
   resultBytes: 32 * 1024,
 } as const;
 export const McpServerName = z

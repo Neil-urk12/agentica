@@ -7,6 +7,7 @@ import {
 } from "./canvas-harness.ts";
 import {
   maxTokensField,
+  maxToolDescription,
   normalizeBaseUrl,
   validateProvider,
   type ProviderConfig,
@@ -544,6 +545,7 @@ export async function runCanvasAgent(
     tools: options.tools,
     read: options.read,
     mcp: options.mcp,
+    maxToolDescription: maxToolDescription(provider),
     images: options.images,
     instructions: options.instructions,
     budget: options.budget,

@@ -971,6 +971,57 @@ test("enabled MCP tools are offered by namespaced name and their results return 
   assert.ok(!message.content.includes("</canvas-data>"));
 });
 
+test("long MCP tool descriptions reach the model whole, except where the provider refuses them", async (t) => {
+  let sent;
+  t.mock.method(globalThis, "fetch", async (_url, request) => {
+    sent = JSON.parse(request.body).tools.at(-1).function.description;
+    return result("Done.");
+  });
+  const run = (description, baseUrl) =>
+    runCanvasAgent(start(), {
+      ...options(),
+      ...(baseUrl
+        ? {
+            provider: {
+              kind: "custom",
+              baseUrl,
+              apiKey: "k",
+              model: "m",
+              tools: true,
+              images: false,
+            },
+          }
+        : {}),
+      mcp: {
+        tools: [{ ...docsTool, description }],
+        call: async () => assert.fail("no MCP call"),
+      },
+    });
+  const long = "d".repeat(4096);
+  const azure = "https://my-resource.openai.azure.com/openai/v1";
+  for (const baseUrl of [
+    undefined,
+    "https://api.openai.com/v1",
+    "https://api.example.com/v1",
+    "https://openai.azure.com.example.com/v1",
+  ]) {
+    await run(long, baseUrl);
+    assert.equal(sent, long, baseUrl);
+  }
+  for (const baseUrl of [
+    azure,
+    "https://my-resource.services.ai.azure.com/openai/v1",
+  ]) {
+    await run(long, baseUrl);
+    assert.equal(sent, `${"d".repeat(1023)}…`, baseUrl);
+  }
+  await run("d".repeat(1024), azure);
+  assert.equal(sent, "d".repeat(1024), "one that fits is not cut");
+  // Cutting between an emoji's two halves drops it.
+  await run(`${"d".repeat(1022)}😀${"d".repeat(50)}`, azure);
+  assert.equal(sent, `${"d".repeat(1022)}…`);
+});
+
 test("MCP tool failures go back to the model, and unexpected errors end the turn", async (t) => {
   const requests = [];
   t.mock.method(globalThis, "fetch", async (_url, request) => {
