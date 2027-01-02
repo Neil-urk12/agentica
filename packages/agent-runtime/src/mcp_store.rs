@@ -21,7 +21,7 @@ const MAX_HEADER_NAME: usize = 128;
 const MAX_HEADER_VALUE: usize = 4096;
 pub(crate) const MAX_TOOLS: usize = 128;
 const MAX_TOOL_NAME: usize = 128;
-const MAX_DESCRIPTION: usize = 512;
+const MAX_DESCRIPTION: usize = 4096;
 const MAX_SCHEMA: usize = 16 * 1024;
 
 #[derive(Deserialize)]

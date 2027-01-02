@@ -135,6 +135,8 @@ export type HarnessDeps = {
       args: Record<string, unknown>,
     ): Promise<RuntimeResult<"mcp.call">>;
   };
+  /** Longer MCP tool descriptions are cut, for providers that refuse them. */
+  maxToolDescription?: number;
   /**
    * Selected images prepared for this turn only. They are sent with the
    * current user message on every round and never saved or replayed.
@@ -294,7 +296,12 @@ export async function runCanvasTurn(
         ...deps.request,
         messages,
         ...(deps.tools
-          ? { tools: [...canvasTools(), ...mcpToolSpecs(external)] }
+          ? {
+              tools: [
+                ...canvasTools(),
+                ...mcpToolSpecs(external, deps.maxToolDescription),
+              ],
+            }
           : {}),
       };
       const body = JSON.stringify(request);

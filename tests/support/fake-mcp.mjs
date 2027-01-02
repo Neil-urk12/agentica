@@ -39,7 +39,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     });
   if (message.method === "tools/list")
     return reply({
-      tools: [tool("echo", "Echoes text."), tool("slow", "Answers late.")],
+      tools: [
+        tool("echo", "Echoes text."),
+        tool("slow", `Answers late. ${"More detail. ".repeat(60)}The end.`),
+      ],
     });
   if (message.method === "tools/call") {
     const { name, arguments: args } = message.params;

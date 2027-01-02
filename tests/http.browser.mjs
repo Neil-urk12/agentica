@@ -1921,6 +1921,18 @@ test("Settings Tools lists built-in tools and manages MCP servers in the rendere
       `document.body.innerText.includes('Running') && document.body.innerText.includes('Echoes text.')`,
       "the running server and its tools",
     );
+    // A long description is shortened, and can be opened to the end.
+    assert.ok((await text()).includes("Answers late."));
+    assert.ok(!(await text()).includes("The end."));
+    await evaluate(
+      browser,
+      `document.querySelector('section[aria-label="fake"] .tool summary').click()`,
+    );
+    await waitFor(
+      browser,
+      `document.body.innerText.includes('The end.')`,
+      "the full description",
+    );
     await evaluate(
       browser,
       `document.querySelector('button[aria-label="echo on"]').click()`,

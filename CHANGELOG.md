@@ -12,6 +12,13 @@ installers and publishes the release. Keep validation evidence in the
 
 ## Unreleased
 
+### Long MCP tool descriptions (2027-01-02)
+
+- Fixed: tool descriptions from local and remote MCP servers were cut at 512
+  characters, so the model could miss how to use a tool. The limit is now 4,096, or
+  1,024 on Azure OpenAI, which refuses longer ones. Settings shows a short version
+  that can be opened in full. Use **Refresh tools** once on servers added before.
+
 ### Remote MCP servers (2027-01-01)
 
 - Added: **Settings › Tools › Add a remote server** lets the canvas agent use

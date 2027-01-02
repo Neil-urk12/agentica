@@ -40,6 +40,12 @@ fn fake_server() {
         let schema = json!({"type": "object", "properties": {"text": {"type": "string"}}});
         let tool = |name: &str, read_only: Option<bool>| {
             let mut tool = json!({"name": name, "description": format!("The {name} tool."), "inputSchema": schema});
+            // One description is kept whole, the other is over the limit.
+            match name {
+                "fail" => tool["description"] = json!("d".repeat(4096)),
+                "big" => tool["description"] = json!("é".repeat(5000)),
+                _ => {}
+            }
             if let Some(read_only) = read_only {
                 tool["annotations"] = json!({"readOnlyHint": read_only});
             }
@@ -372,6 +378,13 @@ fn only_read_only_tools_can_be_enabled_and_called() {
     let offered = h.ok("mcp.tools.list", json!({}));
     assert_eq!(offered["tools"].as_array().unwrap().len(), 4);
     assert_eq!(offered["tools"][0]["server"], "fake");
+    // Long descriptions reach the model and Settings alike, up to the limit.
+    for (name, kept) in [("fail", "d".repeat(4096)), ("big", "é".repeat(4096))] {
+        assert_eq!(tool(server, name)["description"], kept, "{name}");
+        let offer = offered["tools"].as_array().unwrap();
+        let offer = offer.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(offer["description"], kept, "{name}");
+    }
 
     // Mutating and unknown tools stay refused with the same code.
     for name in ["mutate", "plain", "nope"] {

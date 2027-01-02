@@ -343,14 +343,24 @@ export function normalizeBaseUrl(baseUrl: string): string {
     .replace(/\/(chat\/completions|models)$/, "");
 }
 
+/** Azure OpenAI: both forms its v1 API documents, one name per resource. */
+const AZURE_HOSTS = ["openai.azure.com", "services.ai.azure.com"];
+
 /** Hosts, with their subdomains, that serve OpenAI's own models. */
 const OPENAI_HOSTS = [
   // Regional addresses such as eu.api.openai.com follow the same rules.
   "api.openai.com",
-  // Azure OpenAI: both forms its v1 API documents, one name per resource.
-  "openai.azure.com",
-  "services.ai.azure.com",
+  ...AZURE_HOSTS,
 ];
+
+/** Whether requests go to one of these hosts. Expects a validated config. */
+function servedBy(config: ProviderConfig | undefined, hosts: string[]) {
+  if (config?.kind !== "custom") return false;
+  const { hostname } = new URL(config.baseUrl);
+  return hosts.some(
+    (host) => hostname === host || hostname.endsWith(`.${host}`),
+  );
+}
 
 /**
  * The request field that caps a reply. OpenAI deprecated `max_tokens`, and its
@@ -360,13 +370,19 @@ const OPENAI_HOSTS = [
 export function maxTokensField(
   config: ProviderConfig | undefined,
 ): "max_tokens" | "max_completion_tokens" {
-  if (config?.kind !== "custom") return "max_tokens";
-  const { hostname } = new URL(config.baseUrl);
-  return OPENAI_HOSTS.some(
-    (host) => hostname === host || hostname.endsWith(`.${host}`),
-  )
+  return servedBy(config, OPENAI_HOSTS)
     ? "max_completion_tokens"
     : "max_tokens";
+}
+
+/**
+ * The longest tool description the server takes, or undefined for no known
+ * limit. Azure OpenAI documents 1,024 characters. Expects a validated config.
+ */
+export function maxToolDescription(
+  config: ProviderConfig | undefined,
+): number | undefined {
+  return servedBy(config, AZURE_HOSTS) ? 1024 : undefined;
 }
 
 export function validateProvider(config: ProviderConfig): ProviderConfig {
